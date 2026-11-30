@@ -2476,7 +2476,10 @@
               <h2 class="section-title" id="recentHistoryTitle">Atividade e histórico</h2>
               <p class="section-desc" id="selectedCalendarDateLabel" style="margin:0">Toque em um dia no calendário ou clique para ver e editar.</p>
             </div>
-            <span class="tag" id="recentWorkoutCount">0 concluídos</span>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+              <span class="tag" id="recentWorkoutCount">0 concluídos</span>
+              <button type="button" class="small-btn accent" id="openManualWorkoutFromHistoryBtn">+ Adicionar</button>
+            </div>
           </div>
           <div id="recentWorkoutHistory" class="workout-list" aria-live="polite">
             <div class="workout-empty">Seu histórico aparecerá aqui depois do primeiro treino concluído.</div>
@@ -3228,6 +3231,61 @@
     <div id="historyDetailContent" style="margin-top:10px"></div>
     <div class="modal-actions" id="historyDetailActions" style="margin-top:14px">
       <button type="button" class="btn" id="historyDetailOk" style="width:100%">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL DE REGISTRO MANUAL DE TREINO JÁ REALIZADO -->
+<div id="manualWorkoutModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="manualWorkoutTitle">
+  <div class="modal-card" style="max-height:88vh;overflow-y:auto">
+    <div class="modal-head">
+      <div>
+        <div class="dashboard-kicker" style="margin-bottom:2px">REGISTRO MANUAL · ESQUECI DE INICIAR</div>
+        <h3 class="section-title" id="manualWorkoutTitle" style="margin:0">Adicionar treino realizado</h3>
+      </div>
+      <button type="button" class="modal-close" id="manualWorkoutClose" aria-label="Fechar">✕</button>
+    </div>
+
+    <div class="form-grid" style="margin-top:10px">
+      <div>
+        <label for="manualPlanSelect">Ficha</label>
+        <select id="manualPlanSelect"></select>
+      </div>
+      <div>
+        <label for="manualDaySelect">Treino</label>
+        <select id="manualDaySelect"></select>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1.2fr 0.9fr 0.9fr;gap:8px;margin-top:10px">
+      <div>
+        <label for="manualWorkoutDate">Data</label>
+        <input id="manualWorkoutDate" type="date" required>
+      </div>
+      <div>
+        <label for="manualWorkoutTime">Horário</label>
+        <input id="manualWorkoutTime" type="time" value="09:00" required>
+      </div>
+      <div>
+        <label for="manualWorkoutDuration">Duração (min)</label>
+        <input id="manualWorkoutDuration" type="number" min="1" max="300" value="40" required>
+      </div>
+    </div>
+
+    <div style="margin-top:10px">
+      <label for="manualWorkoutEffort">Esforço percebido</label>
+      <select id="manualWorkoutEffort"></select>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;margin:14px 0 6px">
+      <span class="section-title" style="font-size:14px;margin:0">Exercícios e cargas</span>
+      <small style="color:var(--muted);font-size:11px">Desmarque se pulou algum</small>
+    </div>
+    <div id="manualExercisesContainer"></div>
+
+    <div class="modal-actions" style="margin-top:14px">
+      <button type="button" class="btn-secondary" id="manualWorkoutCancel" style="flex:0.8">Cancelar</button>
+      <button type="button" class="btn" id="manualWorkoutSaveBtn" style="flex:1.2">✓ Salvar no histórico</button>
     </div>
   </div>
 </div>
@@ -5608,6 +5666,433 @@
     openHistorySessionModal(row.dataset.historySessionId, false);
   });
 
+  // ==========================================
+  // REGISTRO MANUAL DE TREINO JÁ REALIZADO
+  // ==========================================
+  let manualModalDaysCache = [];
+  let manualModalItemsCache = [];
+
+  function closeManualWorkoutModal() {
+    $('manualWorkoutModal')?.classList.add('hidden');
+  }
+
+  async function loadManualPlanData(planId) {
+    if (!planId) {
+      manualModalDaysCache = [];
+      manualModalItemsCache = [];
+      return;
+    }
+
+    if (planId === $('selectedPlan')?.value && workoutDays.length) {
+      manualModalDaysCache = [...workoutDays];
+      manualModalItemsCache = [...currentWorkoutItems];
+      return;
+    }
+
+    const { data: daysData, error: daysErr } = await client
+      .from('workout_days')
+      .select('*')
+      .eq('plan_id', planId)
+      .order('day_order', { ascending: true });
+    if (daysErr) throw daysErr;
+
+    manualModalDaysCache = daysData || [];
+    const dayIds = manualModalDaysCache.map(d => d.id);
+    if (!dayIds.length) {
+      manualModalItemsCache = [];
+      return;
+    }
+
+    const { data: itemsData, error: itemsErr } = await client
+      .from('workout_exercises')
+      .select('*')
+      .in('workout_day_id', dayIds)
+      .order('exercise_order', { ascending: true });
+    if (itemsErr) throw itemsErr;
+
+    manualModalItemsCache = itemsData || [];
+    const missingExIds = [...new Set(manualModalItemsCache.map(i => i.exercise_id))]
+      .filter(id => id && !exerciseMap.has(id));
+
+    if (missingExIds.length) {
+      const { data: exRows } = await client.from('exercises').select('*').in('id', missingExIds);
+      (exRows || []).forEach(ex => exerciseMap.set(ex.id, ex));
+    }
+  }
+
+  async function renderManualExercisesForDay(dayId) {
+    const container = $('manualExercisesContainer');
+    if (!container) return;
+
+    const dayItems = manualModalItemsCache.filter(i => i.workout_day_id === dayId);
+    if (!dayItems.length) {
+      container.innerHTML = '<div class="workout-empty">Nenhum exercício cadastrado neste dia. O treino será registrado apenas com duração e esforço.</div>';
+      return;
+    }
+
+    if ($('manualWorkoutDuration')) {
+      $('manualWorkoutDuration').value = estimateWorkoutMinutes(dayItems);
+    }
+
+    await loadLastSessionSetsForDay(dayId);
+
+    container.innerHTML = dayItems.map((item, exIdx) => {
+      const ex = exerciseMap.get(item.exercise_id) || {};
+      const totalSets = Math.max(1, Number(item.sets) || 3);
+      const targetNums = String(item.target_reps || '').match(/\d+/g);
+      const defaultReps = targetNums?.length ? Number(targetNums[0]) : 10;
+      const prevExSets = lastSessionExerciseSetsMap.get(item.exercise_id);
+      const rec = historicalExerciseRecordsMap.get(item.exercise_id);
+
+      const setsRowsHTML = Array.from({ length: totalSets }, (_, sIdx) => {
+        const setNum = sIdx + 1;
+        const prevSet = prevExSets?.get(setNum);
+        const preWeight = prevSet?.weight_kg ?? rec?.weight_kg ?? 0;
+        const preReps = prevSet?.repetitions ?? defaultReps;
+        return `
+          <div class="hist-edit-set-grid" data-manual-set-row>
+            <span style="font-size:12px;font-weight:800;color:var(--green)">S${setNum}</span>
+            <input type="number" step="0.5" min="0" class="set-input" data-manual-field="weight" value="${Number(preWeight) || 0}">
+            <input type="number" min="0" class="set-input" data-manual-field="reps" value="${Number(preReps) || 0}">
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <div class="hist-edit-ex-card" data-manual-ex-idx="${exIdx}" data-workout-ex-id="${item.id}" data-exercise-id="${item.exercise_id}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+            <label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;font-size:13.5px;font-weight:800;color:#fff">
+              <input type="checkbox" data-manual-ex-check checked style="width:17px;height:17px;accent-color:var(--green);margin:0">
+              <span>${escapeHTML(ex.name || 'Exercício')}</span>
+            </label>
+            <button type="button" class="small-btn" data-manual-add-set style="padding:4px 8px;font-size:11px">+ Série</button>
+          </div>
+          <div class="hist-edit-set-grid" style="font-size:10px;color:var(--muted);font-weight:800">
+            <span>SÉRIE</span>
+            <span>CARGA (KG)</span>
+            <span>REPS</span>
+          </div>
+          <div data-manual-sets-list>${setsRowsHTML}</div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function openManualWorkoutModal(options = {}) {
+    if (!currentUser) return;
+    if (!workoutPlans.length) {
+      showToast('Crie ou gere uma ficha na aba Montar antes de registrar um treino.', 'error');
+      return;
+    }
+
+    const planSelect = $('manualPlanSelect');
+    const daySelect = $('manualDaySelect');
+    const effortSelect = $('manualWorkoutEffort');
+
+    const chosenPlanId = options.planId || $('selectedPlan')?.value || workoutPlans[0].id;
+    planSelect.innerHTML = workoutPlans.map(p => `
+      <option value="${p.id}" ${p.id === chosenPlanId ? 'selected' : ''}>${escapeHTML(p.name)}</option>
+    `).join('');
+
+    effortSelect.innerHTML = Object.values(EFFORT_CONFIG).map(opt => `
+      <option value="${opt.key}" ${opt.key === 'moderado' ? 'selected' : ''}>${opt.emoji} ${opt.label}</option>
+    `).join('');
+
+    const now = new Date();
+    $('manualWorkoutDate').value = options.dateKey || selectedCalendarDateKey || toLocalDateKey(now);
+    $('manualWorkoutTime').value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+    $('manualWorkoutModal')?.classList.remove('hidden');
+    $('manualExercisesContainer').innerHTML = '<div class="workout-empty">Carregando exercícios...</div>';
+
+    try {
+      await loadManualPlanData(chosenPlanId);
+      daySelect.innerHTML = manualModalDaysCache.map(d => `
+        <option value="${d.id}">${escapeHTML(d.name)}</option>
+      `).join('');
+
+      const targetDayId = (options.dayId && manualModalDaysCache.some(d => d.id === options.dayId))
+        ? options.dayId
+        : (selectedHomeDayId && manualModalDaysCache.some(d => d.id === selectedHomeDayId))
+          ? selectedHomeDayId
+          : manualModalDaysCache[0]?.id;
+
+      if (targetDayId) {
+        daySelect.value = targetDayId;
+        await renderManualExercisesForDay(targetDayId);
+      } else {
+        $('manualExercisesContainer').innerHTML = '<div class="workout-empty">Esta ficha ainda não possui dias de treino cadastrados.</div>';
+      }
+    } catch (err) {
+      showToast('Erro ao carregar dados da ficha: ' + err.message, 'error');
+    }
+  }
+
+  async function saveManualWorkoutSession() {
+    const planId = $('manualPlanSelect')?.value;
+    const dayId = $('manualDaySelect')?.value;
+    const dateStr = $('manualWorkoutDate')?.value;
+    const timeStr = $('manualWorkoutTime')?.value || '09:00';
+    const durationMinutes = Math.max(1, Number($('manualWorkoutDuration')?.value) || 40);
+    const effortKey = $('manualWorkoutEffort')?.value || 'moderado';
+
+    if (!planId || !dayId || !dateStr) {
+      showToast('Preencha a ficha, o treino e a data realizada.', 'error');
+      return;
+    }
+
+    const finishedDateObj = new Date(`${dateStr}T${timeStr}:00`);
+    if (Number.isNaN(finishedDateObj.getTime())) {
+      showToast('Data ou horário inválido.', 'error');
+      return;
+    }
+
+    const finishedAtIso = finishedDateObj.toISOString();
+    const startedAtIso = new Date(finishedDateObj.getTime() - durationMinutes * 60000).toISOString();
+    const durationSeconds = durationMinutes * 60;
+
+    const { data: createdSession, error: sessionErr } = await client
+      .from('workout_sessions')
+      .insert({
+        user_id: currentUser.id,
+        plan_id: planId,
+        day_id: dayId,
+        started_at: startedAtIso,
+        finished_at: finishedAtIso,
+        duration_seconds: durationSeconds
+      })
+      .select('id, plan_id, day_id, started_at, finished_at, duration_seconds')
+      .single();
+
+    if (sessionErr) throw sessionErr;
+
+    const rawWeight = Number($('weight')?.value || currentProfileData?.current_weight || 0);
+    const usedDefaultWeight = !(rawWeight >= 30 && rawWeight <= 300);
+    const weightKg = usedDefaultWeight ? 75 : rawWeight;
+    const rawHeight = Number($('height')?.value || currentProfileData?.height_cm || 0);
+    const heightCm = (rawHeight >= 100 && rawHeight <= 230) ? rawHeight : 170;
+    const age = calculateAge($('birthDate')?.value || currentProfileData?.birth_date) || 25;
+    const sex = $('nutritionSex')?.value || nutritionProfile?.sex || 'male';
+    const effortCfg = EFFORT_CONFIG[effortKey] || EFFORT_CONFIG.moderado;
+
+    const setsRowsToInsert = [];
+    const exerciseDetails = [];
+    const brokenRecords = [];
+    let exercisesDone = 0;
+    let setsDone = 0;
+    let totalReps = 0;
+    let totalVolumeKg = 0;
+    let effectiveVolumeKg = 0;
+    let categoryWeightSum = 0;
+
+    const cards = [...document.querySelectorAll('#manualExercisesContainer [data-manual-ex-idx]')];
+    cards.forEach(card => {
+      const isChecked = card.querySelector('[data-manual-ex-check]')?.checked;
+      if (!isChecked) return;
+
+      const weId = card.dataset.workoutExId;
+      const exId = card.dataset.exerciseId;
+      const ex = exerciseMap.get(exId) || {};
+      const category = resolveMovementCategory(ex);
+      const catWeight = CATEGORY_MET_WEIGHT[category] || 1.0;
+      const bwFactor = getBodyweightFactor(ex.muscle_group, ex.name);
+
+      let itemSetsCount = 0;
+      let itemReps = 0;
+      let itemVolKg = 0;
+      let itemMaxLoad = 0;
+      const loggedSets = [];
+
+      card.querySelectorAll('[data-manual-set-row]').forEach((row, sIdx) => {
+        const setNum = sIdx + 1;
+        const wVal = Math.max(0, Number(row.querySelector('[data-manual-field="weight"]')?.value) || 0);
+        const rVal = Math.max(1, Math.round(Number(row.querySelector('[data-manual-field="reps"]')?.value) || 10));
+        const effLoad = category === 'peso_corporal' ? ((weightKg * bwFactor) + wVal) : wVal;
+
+        setsRowsToInsert.push({
+          session_id: createdSession.id,
+          workout_exercise_id: weId,
+          exercise_id: exId,
+          set_number: setNum,
+          repetitions: rVal,
+          weight_kg: wVal,
+          completed_at: finishedAtIso
+        });
+
+        loggedSets.push({ set: setNum, weight_kg: wVal, reps: rVal });
+        itemSetsCount += 1;
+        itemReps += rVal;
+        itemVolKg += wVal * rVal;
+        effectiveVolumeKg += effLoad * rVal;
+        if (wVal > itemMaxLoad) itemMaxLoad = wVal;
+      });
+
+      if (itemSetsCount > 0) {
+        exercisesDone += 1;
+        setsDone += itemSetsCount;
+        totalReps += itemReps;
+        totalVolumeKg += itemVolKg;
+        categoryWeightSum += catWeight * itemSetsCount;
+
+        exerciseDetails.push({
+          exerciseId: exId,
+          name: ex.name || 'Exercício',
+          muscle_group: ex.muscle_group || '',
+          movement_category: category,
+          effortKey: effortCfg.key,
+          effortLabel: effortCfg.label,
+          effortEmoji: effortCfg.emoji,
+          setsDone: itemSetsCount,
+          totalSets: itemSetsCount,
+          reps: itemReps,
+          volumeKg: Math.round(itemVolKg),
+          maxLoadKg: itemMaxLoad,
+          loggedSets
+        });
+
+        const prevRec = historicalExerciseRecordsMap.get(exId);
+        const prevBest = Number(prevRec?.weight_kg) || 0;
+        if (exId && itemMaxLoad > prevBest) {
+          brokenRecords.push({
+            exerciseId: exId,
+            name: ex.name || 'Exercício',
+            weight_kg: itemMaxLoad,
+            previous_weight_kg: prevBest,
+            delta_kg: Number((itemMaxLoad - prevBest).toFixed(1)),
+            isFirstRecord: prevBest === 0,
+            reps: null
+          });
+          historicalExerciseRecordsMap.set(exId, { weight_kg: itemMaxLoad, reps: null });
+          saveLocalRecordCache(exId, { weight_kg: itemMaxLoad, reps: null });
+        }
+      }
+    });
+
+    if (setsRowsToInsert.length) {
+      const { error: setsErr } = await client.from('workout_sets').insert(setsRowsToInsert);
+      if (setsErr) throw setsErr;
+    }
+
+    const bmr = (10 * weightKg) + (6.25 * heightCm) - (5 * age) + (sex === 'female' ? -161 : 5);
+    const kcalRepousoMin = Math.max(0.8, bmr / 1440);
+    const avgCatMult = setsDone > 0 ? (categoryWeightSum / setsDone) : 1.0;
+    const relDensity = effectiveVolumeKg / Math.max(weightKg, 40);
+    const densityBonus = Math.min(relDensity * 0.012, 1.8);
+    const setsPerMin = setsDone / durationMinutes;
+    const paceBonus = setsPerMin > 0.45 ? Math.min((setsPerMin - 0.45) * 2.0, 1.0) : 0;
+    const effectiveMET = Number(((effortCfg.metBase + densityBonus + paceBonus) * avgCatMult).toFixed(2));
+    const calories = Math.max(15, Math.round(kcalRepousoMin * effectiveMET * durationMinutes));
+
+    const summaryStats = {
+      calories,
+      durationSeconds,
+      durationMinutes,
+      effectiveMET,
+      effortKey: effortCfg.key,
+      effortLabel: effortCfg.label,
+      effortEmoji: effortCfg.emoji,
+      exercisesDone,
+      totalExercises: cards.length,
+      setsDone,
+      totalReps,
+      totalVolumeKg: Math.round(totalVolumeKg),
+      effectiveVolumeKg: Math.round(effectiveVolumeKg),
+      weightKg,
+      heightCm,
+      usedDefaultWeight,
+      brokenRecords,
+      exerciseDetails
+    };
+
+    saveSessionStatsCache(createdSession.id, {
+      calories: summaryStats.calories,
+      volumeKg: summaryStats.totalVolumeKg,
+      setsDone: summaryStats.setsDone,
+      exercisesDone: summaryStats.exercisesDone,
+      durationMinutes: summaryStats.durationMinutes,
+      effortKey: summaryStats.effortKey,
+      effortLabel: summaryStats.effortLabel,
+      effortEmoji: summaryStats.effortEmoji,
+      exerciseDetails: summaryStats.exerciseDetails
+    });
+
+    const todaySun = getStartOfWeekSunday(new Date(), 0);
+    const targetSun = getStartOfWeekSunday(finishedDateObj, 0);
+    calendarWeekOffset = Math.round((targetSun - todaySun) / (7 * 24 * 60 * 60 * 1000));
+    selectedCalendarDateKey = dateStr;
+
+    const dayObj = manualModalDaysCache.find(d => d.id === dayId);
+    closeManualWorkoutModal();
+    await loadRecentWorkoutSessions();
+    showWorkoutSummaryModal(dayObj?.name || 'Treino concluído', summaryStats);
+  }
+
+  $('openManualWorkoutFromHistoryBtn')?.addEventListener('click', () => {
+    openManualWorkoutModal({ dateKey: selectedCalendarDateKey });
+  });
+  $('manualWorkoutClose')?.addEventListener('click', closeManualWorkoutModal);
+  $('manualWorkoutCancel')?.addEventListener('click', closeManualWorkoutModal);
+  $('manualWorkoutModal')?.addEventListener('click', (e) => {
+    if (e.target === $('manualWorkoutModal')) closeManualWorkoutModal();
+  });
+
+  $('manualPlanSelect')?.addEventListener('change', async (e) => {
+    await loadManualPlanData(e.target.value);
+    const daySelect = $('manualDaySelect');
+    daySelect.innerHTML = manualModalDaysCache.map(d => `<option value="${d.id}">${escapeHTML(d.name)}</option>`).join('');
+    if (manualModalDaysCache[0]?.id) {
+      await renderManualExercisesForDay(manualModalDaysCache[0].id);
+    }
+  });
+
+  $('manualDaySelect')?.addEventListener('change', async (e) => {
+    await renderManualExercisesForDay(e.target.value);
+  });
+
+  $('manualExercisesContainer')?.addEventListener('change', (e) => {
+    const chk = e.target.closest('[data-manual-ex-check]');
+    if (!chk) return;
+    const card = chk.closest('[data-manual-ex-idx]');
+    if (card) card.style.opacity = chk.checked ? '1' : '0.45';
+  });
+
+  $('manualExercisesContainer')?.addEventListener('click', (e) => {
+    const addBtn = e.target.closest('[data-manual-add-set]');
+    if (!addBtn) return;
+    const card = addBtn.closest('[data-manual-ex-idx]');
+    const list = card?.querySelector('[data-manual-sets-list]');
+    if (!list) return;
+    const rows = list.querySelectorAll('[data-manual-set-row]');
+    const nextNum = rows.length + 1;
+    const lastRow = rows[rows.length - 1];
+    const lastWeight = lastRow?.querySelector('[data-manual-field="weight"]')?.value || 0;
+    const lastReps = lastRow?.querySelector('[data-manual-field="reps"]')?.value || 10;
+
+    const div = document.createElement('div');
+    div.className = 'hist-edit-set-grid';
+    div.setAttribute('data-manual-set-row', '');
+    div.innerHTML = `
+      <span style="font-size:12px;font-weight:800;color:var(--green)">S${nextNum}</span>
+      <input type="number" step="0.5" min="0" class="set-input" data-manual-field="weight" value="${lastWeight}">
+      <input type="number" min="0" class="set-input" data-manual-field="reps" value="${lastReps}">
+    `;
+    list.appendChild(div);
+  });
+
+  $('manualWorkoutSaveBtn')?.addEventListener('click', async () => {
+    const btn = $('manualWorkoutSaveBtn');
+    btn.disabled = true;
+    btn.textContent = 'Salvando...';
+    try {
+      await saveManualWorkoutSession();
+    } catch (err) {
+      showToast('Erro ao registrar treino: ' + err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '✓ Salvar no histórico';
+    }
+  });
+
   function renderRecentWorkoutSessions() {
     const container = $('recentWorkoutHistory');
     const dateSubLabel = $('selectedCalendarDateLabel');
@@ -6213,6 +6698,9 @@
           <button type="button" class="btn" id="phdStartWorkoutBtn">
             ▶ Iniciar treino
           </button>
+          <button type="button" class="btn-secondary" id="phdLogPastWorkoutBtn" style="padding:11px 14px;font-size:13px">
+            ✓ Já treinei · Registrar no histórico
+          </button>
         </div>
 
         <div class="phd-secondary-row">
@@ -6228,6 +6716,13 @@
     });
     $('phdStartWorkoutBtn')?.addEventListener('click', () => {
       openWorkoutDetail(day.id);
+    });
+    $('phdLogPastWorkoutBtn')?.addEventListener('click', () => {
+      openManualWorkoutModal({
+        planId: $('selectedPlan')?.value,
+        dayId: day.id,
+        dateKey: selectedCalendarDateKey
+      });
     });
     $('phdManageWorkoutsBtn')?.addEventListener('click', () => {
       setAppTab('builderTab');
