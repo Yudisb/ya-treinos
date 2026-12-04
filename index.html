@@ -1971,6 +1971,68 @@
     background: rgba(255, 92, 56, 0.16);
     border-color: rgba(255, 92, 56, 0.45);
   }
+  /* ===== MAPA DE CALOR DA SEMANA ===== */
+  .bodymap-mode-toggle .tab {
+    padding: 8px 14px;
+  }
+  .bodymap-stage.heat img {
+    filter: brightness(0.62) saturate(0.55);
+  }
+  .bodymap-zone.heat {
+    stroke: rgba(255, 255, 255, 0.35);
+  }
+  .bodymap-zone.heat-selected {
+    stroke: #ffffff;
+    stroke-width: 1.4;
+    filter: drop-shadow(0 0 6px rgba(255, 92, 56, 0.95));
+  }
+  .bodymap-heat-summary {
+    width: 100%;
+    max-width: 520px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .heat-legend {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .heat-gradient {
+    flex: 1;
+    height: 8px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, rgba(255, 210, 60, 0.45), rgba(255, 150, 40, 0.75), rgba(255, 45, 35, 0.95));
+  }
+  .heat-ranking {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-content: center;
+  }
+  .heat-chip {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 5px 9px;
+    border-radius: 999px;
+    background: rgba(255, 92, 56, 0.14);
+    border: 1px solid rgba(255, 92, 56, 0.35);
+    color: #ffd9cc;
+  }
+  .heat-chip.forgotten {
+    background: transparent;
+    border-color: var(--line);
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .heat-note {
+    font-size: 12px;
+    color: var(--muted);
+    text-align: center;
+    line-height: 1.45;
+  }
 
   /* ===== ESTILO PH.D: CALENDÁRIO SEMANAL + TREINO FOCO INDIVIDUAL ===== */
   .phd-week-strip {
@@ -2858,6 +2920,10 @@
             <h2 class="section-title">Mapa do corpo</h2>
             <p class="section-desc">Toque num músculo específico — trapézio, dorsal, antebraço... — para ver só os exercícios dele. Em Todos, frente e costas aparecem juntas.</p>
             <div class="bodymap-wrap">
+              <div class="bodymap-toggle bodymap-mode-toggle" role="group" aria-label="Modo do mapa">
+                <button type="button" class="tab active" id="bodymapModeExercisesBtn">Exercícios</button>
+                <button type="button" class="tab" id="bodymapModeHeatBtn">🔥 Calor da semana</button>
+              </div>
               <div class="bodymap-toggle" role="group" aria-label="Vista do corpo">
                 <button type="button" class="tab active" id="bodymapFrontBtn">Frente</button>
                 <button type="button" class="tab" id="bodymapBackBtn">Costas</button>
@@ -2873,8 +2939,8 @@
                     <polygon class="bodymap-zone" data-muscle="Peito" data-group="Peito" role="button" tabindex="0" aria-pressed="false" aria-label="Peito" points="50.5,54 53,61 62,62 69,58 71.5,50 69,42 62,37 50.5,38"></polygon>
                     <polygon class="bodymap-zone" data-muscle="Bíceps" data-group="Bíceps" role="button" tabindex="0" aria-pressed="false" aria-label="Bíceps" points="27,54 21,56 18,68 17.5,80 21,82 25,76 27.5,64"></polygon>
                     <polygon class="bodymap-zone" data-muscle="Bíceps" data-group="Bíceps" role="button" tabindex="0" aria-pressed="false" aria-label="Bíceps" points="72.5,64 75,76 79,82 82.5,80 82,68 79,56 73,54"></polygon>
-                    <polygon class="bodymap-zone" data-muscle="Antebraço" data-group="Antebraço" role="button" tabindex="0" aria-pressed="false" aria-label="Antebraço" points="23,82 18,80 15,94 13.5,106 17,108 21,94"></polygon>
-                    <polygon class="bodymap-zone" data-muscle="Antebraço" data-group="Antebraço" role="button" tabindex="0" aria-pressed="false" aria-label="Antebraço" points="79,94 83,108 86.5,106 85,94 82,80 77,82"></polygon>
+                    <polygon class="bodymap-zone" data-muscle="Antebraço" data-group="Antebraço" role="button" tabindex="0" aria-pressed="false" aria-label="Antebraço" points="22,82 18,81 16,93 15.5,104 18.5,105 20.5,94"></polygon>
+                    <polygon class="bodymap-zone" data-muscle="Antebraço" data-group="Antebraço" role="button" tabindex="0" aria-pressed="false" aria-label="Antebraço" points="79.5,94 81.5,105 84.5,104 84,93 82,81 78,82"></polygon>
                     <polygon class="bodymap-zone" data-muscle="Oblíquos" data-group="Abdômen" role="button" tabindex="0" aria-pressed="false" aria-label="Oblíquos" points="41,60 36,58 33,68 34,82 39,86 41,76"></polygon>
                     <polygon class="bodymap-zone" data-muscle="Oblíquos" data-group="Abdômen" role="button" tabindex="0" aria-pressed="false" aria-label="Oblíquos" points="59,76 61,86 66,82 67,68 64,58 59,60"></polygon>
                     <polygon class="bodymap-zone" data-muscle="Quadríceps" data-group="Quadríceps" role="button" tabindex="0" aria-pressed="false" aria-label="Quadríceps" points="33,94 48,96 49,116 47,136 42,143 36,140 32,124 31.5,106"></polygon>
@@ -2907,6 +2973,7 @@
                 </div>
               </div>
               <div class="bodymap-label" id="bodymapSelectedLabel">Toque no músculo para filtrar os exercícios.</div>
+              <div id="bodymapHeatSummary" class="bodymap-heat-summary hidden"></div>
             </div>
           </div>
 
@@ -8814,37 +8881,199 @@
   let bodymapView = 'front'; // 'front' | 'back' | 'all'
   let bodymapSelectedMuscle = ''; // submúsculo tocado (ex.: Trapézio)
   let bodymapSelectedGroup = ''; // grupo que filtra a lista (ex.: Trapézio, Ombros)
+  let bodymapMode = 'exercises'; // 'exercises' | 'heat'
+  let bodymapHeatCounts = null; // { músculo: séries nos últimos 7 dias }
+  let bodymapHeatSelectedKey = '';
+  const BODYMAP_HEAT_KEYS = [
+    'Peito', 'Ombros', 'Bíceps', 'Tríceps', 'Antebraço', 'Trapézio',
+    'Dorsal', 'Lombar', 'Abdômen', 'Oblíquos', 'Quadríceps',
+    'Posterior de coxa', 'Glúteos', 'Panturrilhas'
+  ];
+
+  function bodymapHeatKeyForZone(zone) {
+    return zone.dataset.muscle === 'Oblíquos'
+      ? 'Oblíquos'
+      : (zone.dataset.group || zone.dataset.muscle);
+  }
+
+  function bodymapHeatColor(count) {
+    if (!count) return null;
+    if (count <= 3) return 'rgba(255, 210, 60, 0.45)';
+    if (count <= 7) return 'rgba(255, 150, 40, 0.62)';
+    if (count <= 11) return 'rgba(255, 92, 40, 0.78)';
+    return 'rgba(255, 45, 35, 0.92)';
+  }
+
+  // Em qual músculo do mapa uma série conta. Exercícios antigos salvos
+  // como "Costas"/"Bíceps" são divididos pelo nome, igual ao filtro.
+  function bodymapHeatKeyForExercise(exercise) {
+    const group = exercise.muscle_group || '';
+    const name = String(exercise.name || '').toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if ((group === 'Costas' || group === 'Ombros')
+      && /encolhimento|shrug|remada alta|face pull/.test(name)) return 'Trapézio';
+    if ((group === 'Costas' || group === 'Posterior de coxa')
+      && /hiperextensao|extensao lombar|levantamento terra|good morning/.test(name)) return 'Lombar';
+    if (group === 'Costas') return 'Dorsal';
+    if ((group === 'Bíceps' || group === 'Tríceps' || group === 'Outro')
+      && /rosca inversa|rosca martelo|punho|pronacao|supinacao|farmer|dead hang/.test(name)) return 'Antebraço';
+    if (group === 'Abdômen' && /obliquo|rotacao|russian|prancha lateral/.test(name)) return 'Oblíquos';
+    return BODYMAP_HEAT_KEYS.includes(group) ? group : '';
+  }
+
+  async function loadBodymapHeat() {
+    if (!currentUser) return;
+    renderBodymap();
+    try {
+      const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      const { data: sessions, error: sessionsError } = await client
+        .from('workout_sessions')
+        .select('id, started_at, finished_at')
+        .eq('user_id', currentUser.id)
+        .gte('started_at', cutoff.toISOString());
+      if (sessionsError) throw sessionsError;
+
+      const counts = {};
+      BODYMAP_HEAT_KEYS.forEach(key => { counts[key] = 0; });
+      const sessionIds = (sessions || []).map(session => session.id);
+
+      if (sessionIds.length) {
+        const { data: sets, error: setsError } = await client
+          .from('workout_sets')
+          .select('exercise_id, completed_at')
+          .in('session_id', sessionIds)
+          .not('completed_at', 'is', null);
+        if (setsError) throw setsError;
+
+        const exerciseById = new Map((exerciseLibrary || []).map(ex => [ex.id, ex]));
+        const missingIds = [...new Set((sets || []).map(set => set.exercise_id))]
+          .filter(id => id && !exerciseById.has(id));
+        if (missingIds.length) {
+          const { data: extraExercises } = await client
+            .from('exercises')
+            .select('id, name, muscle_group')
+            .in('id', missingIds);
+          (extraExercises || []).forEach(ex => exerciseById.set(ex.id, ex));
+        }
+
+        (sets || []).forEach(set => {
+          if (new Date(set.completed_at) < cutoff) return;
+          const exercise = exerciseById.get(set.exercise_id);
+          if (!exercise) return;
+          const key = bodymapHeatKeyForExercise(exercise);
+          if (key) counts[key] += 1;
+        });
+      }
+
+      bodymapHeatCounts = counts;
+    } catch (error) {
+      console.warn('Não foi possível carregar o mapa de calor:', error.message);
+      const summary = $('bodymapHeatSummary');
+      if (summary && bodymapMode === 'heat') {
+        summary.innerHTML = '<div class="heat-note">Não consegui carregar seus treinos da semana. Toque em Calor da semana de novo para tentar outra vez.</div>';
+      }
+      return;
+    }
+    renderBodymap();
+  }
+
+  function renderBodymapHeatSummary() {
+    const summary = $('bodymapHeatSummary');
+    if (!summary) return;
+    summary.classList.toggle('hidden', bodymapMode !== 'heat');
+    if (bodymapMode !== 'heat') return;
+    if (!bodymapHeatCounts) {
+      summary.innerHTML = '<div class="heat-note">Carregando suas séries dos últimos 7 dias...</div>';
+      return;
+    }
+    const ranked = BODYMAP_HEAT_KEYS
+      .map(key => ({ key, count: bodymapHeatCounts[key] || 0 }))
+      .sort((a, b) => b.count - a.count);
+    const trained = ranked.filter(item => item.count > 0);
+    const forgotten = ranked.filter(item => item.count === 0);
+    summary.innerHTML = `
+      <div class="heat-legend"><span>Pouco</span><div class="heat-gradient"></div><span>Muito</span></div>
+      ${trained.length
+        ? `<div class="heat-ranking">${trained.map(item =>
+            `<span class="heat-chip">${escapeHTML(item.key)} · ${item.count} ${item.count === 1 ? 'série' : 'séries'}</span>`).join('')}</div>`
+        : '<div class="heat-note">Nenhuma série concluída nos últimos 7 dias. Bora treinar que o mapa acende.</div>'}
+      ${forgotten.length
+        ? `<div class="heat-note">Esquecidos na semana:</div>
+           <div class="heat-ranking">${forgotten.map(item =>
+             `<span class="heat-chip forgotten">${escapeHTML(item.key)}</span>`).join('')}</div>`
+        : '<div class="heat-note">Nenhum músculo esquecido na semana. 👏</div>'}
+    `;
+  }
 
   function renderBodymap() {
+    const isHeat = bodymapMode === 'heat';
     $('bodymapFrontStage')?.classList.toggle('hidden', bodymapView === 'back');
     $('bodymapBackStage')?.classList.toggle('hidden', bodymapView === 'front');
     $('bodymapStages')?.classList.toggle('view-all', bodymapView === 'all');
     $('bodymapFrontBtn')?.classList.toggle('active', bodymapView === 'front');
     $('bodymapBackBtn')?.classList.toggle('active', bodymapView === 'back');
     $('bodymapAllBtn')?.classList.toggle('active', bodymapView === 'all');
+    $('bodymapModeExercisesBtn')?.classList.toggle('active', !isHeat);
+    $('bodymapModeHeatBtn')?.classList.toggle('active', isHeat);
     document.querySelectorAll('.bodymap-zone').forEach(zone => {
-      // Tocou num submúsculo: acende só ele. Escolheu o grupo no filtro:
-      // acende todos os submúsculos daquele grupo.
-      const isSelected = bodymapSelectedMuscle
-        ? zone.dataset.muscle === bodymapSelectedMuscle
-        : !!bodymapSelectedGroup && zone.dataset.group === bodymapSelectedGroup;
-      zone.classList.toggle('selected', isSelected);
-      zone.setAttribute('aria-pressed', String(isSelected));
+      if (isHeat) {
+        const key = bodymapHeatKeyForZone(zone);
+        const count = bodymapHeatCounts ? (bodymapHeatCounts[key] || 0) : 0;
+        const color = bodymapHeatColor(count);
+        zone.classList.remove('selected');
+        zone.classList.add('heat');
+        zone.classList.toggle('heat-selected', key === bodymapHeatSelectedKey);
+        zone.style.fill = color || 'rgba(255, 255, 255, 0)';
+        zone.setAttribute('aria-pressed', String(key === bodymapHeatSelectedKey));
+        zone.setAttribute('aria-label', `${zone.dataset.muscle}: ${count} ${count === 1 ? 'série' : 'séries'} nos últimos 7 dias`);
+      } else {
+        // Tocou num submúsculo: acende só ele. Escolheu o grupo no filtro:
+        // acende todos os submúsculos daquele grupo.
+        const isSelected = bodymapSelectedMuscle
+          ? zone.dataset.muscle === bodymapSelectedMuscle
+          : !!bodymapSelectedGroup && zone.dataset.group === bodymapSelectedGroup;
+        zone.classList.remove('heat', 'heat-selected');
+        zone.style.fill = '';
+        zone.classList.toggle('selected', isSelected);
+        zone.setAttribute('aria-pressed', String(isSelected));
+        zone.setAttribute('aria-label', zone.dataset.muscle);
+      }
     });
     document.querySelectorAll('.bodymap-stage').forEach(stageEl => {
-      stageEl.classList.toggle('has-selection', !!bodymapSelectedGroup);
+      stageEl.classList.toggle('has-selection', !isHeat && !!bodymapSelectedGroup);
+      stageEl.classList.toggle('heat', isHeat);
     });
     const label = $('bodymapSelectedLabel');
     if (label) {
-      if (bodymapSelectedMuscle && bodymapSelectedMuscle !== bodymapSelectedGroup) {
+      if (isHeat) {
+        if (bodymapHeatSelectedKey && bodymapHeatCounts) {
+          const count = bodymapHeatCounts[bodymapHeatSelectedKey] || 0;
+          label.textContent = count
+            ? `🔥 ${bodymapHeatSelectedKey} — ${count} ${count === 1 ? 'série' : 'séries'} nos últimos 7 dias.`
+            : `${bodymapHeatSelectedKey} — nenhuma série nos últimos 7 dias. Tá esquecido.`;
+          label.classList.add('selected');
+        } else if (bodymapHeatCounts) {
+          const total = Object.values(bodymapHeatCounts).reduce((sum, count) => sum + count, 0);
+          label.textContent = total
+            ? `🔥 ${total} séries nos últimos 7 dias — toque num músculo para ver o detalhe.`
+            : 'Nenhum treino concluído nos últimos 7 dias.';
+          label.classList.toggle('selected', total > 0);
+        } else {
+          label.textContent = 'Carregando seu calor da semana...';
+          label.classList.remove('selected');
+        }
+      } else if (bodymapSelectedMuscle && bodymapSelectedMuscle !== bodymapSelectedGroup) {
         label.textContent = `● ${bodymapSelectedMuscle} selecionado — mostrando exercícios de ${bodymapSelectedGroup}. Toque de novo para limpar.`;
+        label.classList.add('selected');
       } else if (bodymapSelectedGroup) {
         label.textContent = `● ${bodymapSelectedGroup} selecionado — toque de novo no músculo para limpar.`;
+        label.classList.add('selected');
       } else {
         label.textContent = 'Toque num músculo para filtrar os exercícios.';
+        label.classList.remove('selected');
       }
-      label.classList.toggle('selected', !!bodymapSelectedGroup);
     }
+    renderBodymapHeatSummary();
   }
 
   function clearBodymapSelection() {
@@ -8855,6 +9084,12 @@
   }
 
   function selectBodymapZone(zone) {
+    if (bodymapMode === 'heat') {
+      const key = bodymapHeatKeyForZone(zone);
+      bodymapHeatSelectedKey = bodymapHeatSelectedKey === key ? '' : key;
+      renderBodymap();
+      return;
+    }
     const muscle = zone.dataset.muscle;
     const group = zone.dataset.group || muscle;
     if (bodymapSelectedMuscle === muscle) {
@@ -8874,7 +9109,7 @@
     // Músculo que não existe nesta vista (ex.: Dorsal na frente) limpa a
     // seleção, em vez de deixar um filtro invisível e confuso. Na vista
     // Todos os dois lados estão visíveis, então nada é limpo.
-    if (view !== 'all' && bodymapSelectedGroup) {
+    if (bodymapMode !== 'heat' && view !== 'all' && bodymapSelectedGroup) {
       const stage = $(view === 'front' ? 'bodymapFrontStage' : 'bodymapBackStage');
       const selector = bodymapSelectedMuscle
         ? `.bodymap-zone[data-muscle="${bodymapSelectedMuscle}"]`
@@ -8899,10 +9134,22 @@
     e.preventDefault();
     selectBodymapZone(zone);
   });
+  $('bodymapModeExercisesBtn')?.addEventListener('click', () => {
+    bodymapMode = 'exercises';
+    bodymapHeatSelectedKey = '';
+    renderBodymap();
+  });
+  $('bodymapModeHeatBtn')?.addEventListener('click', () => {
+    bodymapMode = 'heat';
+    bodymapView = 'all';
+    loadBodymapHeat();
+  });
   $('bodymapFrontBtn')?.addEventListener('click', () => setBodymapView('front'));
   $('bodymapBackBtn')?.addEventListener('click', () => setBodymapView('back'));
   $('bodymapAllBtn')?.addEventListener('click', () => setBodymapView('all'));
   $('filterMuscleGroup')?.addEventListener('change', () => {
+    bodymapMode = 'exercises';
+    bodymapHeatSelectedKey = '';
     bodymapSelectedGroup = $('filterMuscleGroup').value;
     bodymapSelectedMuscle = '';
     // Escolheu pelo filtro? Gira o corpo para a vista onde o grupo
