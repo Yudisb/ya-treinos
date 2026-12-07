@@ -2034,6 +2034,60 @@
     line-height: 1.45;
   }
 
+  /* ===== JEJUM INTERMITENTE ===== */
+  .fasting-timer {
+    text-align: center;
+    padding: 10px 0 4px;
+  }
+  .fasting-timer strong {
+    display: block;
+    font-size: 40px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+  }
+  .fasting-timer span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .fasting-progress {
+    height: 10px;
+    background: #1c1f1d;
+    border-radius: 999px;
+    overflow: hidden;
+    margin: 10px 0 12px;
+  }
+  .fasting-progress > div {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #2ea36b, #7ddf9e);
+    border-radius: 999px;
+    transition: width 0.5s ease;
+  }
+  .fasting-stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .fasting-history-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 2px;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .fasting-history-row:last-child {
+    border-bottom: 0;
+  }
+  .fasting-history-row small {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
   /* ===== ESTILO PH.D: CALENDÁRIO SEMANAL + TREINO FOCO INDIVIDUAL ===== */
   .phd-week-strip {
     background: var(--surface);
@@ -3198,6 +3252,55 @@
           </form>
         </section>
 
+        <!-- 1B. JEJUM INTERMITENTE -->
+        <section class="panel" aria-labelledby="fastingTitle">
+          <div class="history-heading">
+            <div>
+              <h2 class="section-title" id="fastingTitle" style="margin:0">⏱️ Jejum intermitente</h2>
+              <p class="section-desc" style="margin:4px 0 0">16:8 — 16h em jejum, 8h para comer. O timer continua contando mesmo com o app fechado.</p>
+            </div>
+            <span class="tag" id="fastingStatusTag">SEM JEJUM</span>
+          </div>
+          <div class="fasting-timer">
+            <strong id="fastingTimer">00:00:00</strong>
+            <span id="fastingTimerLabel">Escolha o protocolo e toque em Iniciar jejum.</span>
+          </div>
+          <div class="fasting-progress"><div id="fastingProgressBar"></div></div>
+          <div class="fasting-stats">
+            <div class="nutrition-macro"><strong id="fastingStartTime">—</strong><span>Começou</span></div>
+            <div class="nutrition-macro"><strong id="fastingEndTime">—</strong><span>Pode comer</span></div>
+            <div class="nutrition-macro"><strong id="fastingWindowEnd">—</strong><span>Janela fecha</span></div>
+          </div>
+          <div class="form-grid" style="margin-top:12px">
+            <div>
+              <label for="fastingProtocol">Protocolo</label>
+              <select id="fastingProtocol">
+                <option value="14">14:10 (14h de jejum)</option>
+                <option value="16" selected>16:8 (16h de jejum)</option>
+                <option value="18">18:6 (18h de jejum)</option>
+                <option value="20">20:4 (20h de jejum)</option>
+              </select>
+            </div>
+            <div>
+              <label for="fastingStartInput">Começou às</label>
+              <input id="fastingStartInput" type="datetime-local">
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+            <button class="btn" id="fastingStartBtn" type="button" style="flex:1">▶ Iniciar jejum</button>
+            <button class="btn-secondary hidden" id="fastingEndBtn" type="button" style="flex:1">■ Encerrar jejum</button>
+            <button class="btn-secondary hidden" id="fastingCalendarBtn" type="button" style="flex:1">📅 Lembrar no Calendário</button>
+          </div>
+          <div id="fastingMessage" class="message" role="status" aria-live="polite"></div>
+          <div style="margin-top:14px">
+            <h3 class="section-title" style="font-size:15px">Histórico</h3>
+            <p class="section-desc" id="fastingWeekSummary" style="margin:0 0 4px">Nenhum jejum registrado ainda.</p>
+            <div id="fastingHistoryList" class="nutrition-entry-list">
+              <div class="nutrition-empty">Seus jejuns vão aparecer aqui.</div>
+            </div>
+          </div>
+        </section>
+
         <!-- 2. DIÁRIO ALIMENTAR -->
         <section class="panel">
           <div class="nutrition-toolbar">
@@ -4137,6 +4240,7 @@
       $('nutritionGoal').value = nutritionProfile.goal || 'maintenance';
       await refreshNutritionTargets(false);
       await loadNutritionEntries();
+      loadFastingState();
       showMessage('nutritionProfileMessage', 'Perfil nutricional carregado.', 'success');
     } catch (error) {
       console.warn('Módulo de nutrição ainda não configurado:', error);
@@ -4144,6 +4248,274 @@
       $('foodEntriesList').innerHTML = '<div class="nutrition-empty">O diário será carregado depois que as tabelas de nutrição forem criadas no Supabase.</div>';
     }
   }
+
+  // ==========================================
+  // JEJUM INTERMITENTE (fase 1: timer local)
+  // Sem tabela no Supabase ainda: o jejum ativo e o histórico ficam
+  // em localStorage por usuário, no próprio iPhone/PC. O timer é
+  // calculado a partir do horário de início salvo, então continua
+  // contando com o app fechado; ao reabrir, o estado já está certo.
+  // ==========================================
+  let fastingState = { active: null, history: [], protocolHours: 16 };
+  let fastingNotifiedFor = 0;
+
+  function fastingStorageKey() {
+    return currentUser ? `ya_fasting_${currentUser.id}` : null;
+  }
+
+  function fastingFormatClock(ms) {
+    return new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function fastingFormatDuration(ms) {
+    const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+    const h = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
+    const m = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
+    const s = String(totalSeconds % 60).padStart(2, '0');
+    return `${h}:${m}:${s}`;
+  }
+
+  function fastingFormatDate(ms) {
+    return new Date(ms).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+  }
+
+  function loadFastingState() {
+    const key = fastingStorageKey();
+    if (!key) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) || 'null');
+      if (saved && typeof saved === 'object') {
+        fastingState = {
+          active: saved.active || null,
+          history: Array.isArray(saved.history) ? saved.history : [],
+          protocolHours: Number(saved.protocolHours) || 16
+        };
+      }
+    } catch (error) {
+      console.warn('Não foi possível carregar o jejum salvo:', error);
+    }
+    const protocol = $('fastingProtocol');
+    if (protocol) protocol.value = String(fastingState.protocolHours);
+    const startInput = $('fastingStartInput');
+    if (startInput && !startInput.value) {
+      const now = new Date();
+      now.setSeconds(0, 0);
+      startInput.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    }
+    renderFasting();
+  }
+
+  function saveFastingState() {
+    const key = fastingStorageKey();
+    if (!key) return;
+    try {
+      localStorage.setItem(key, JSON.stringify(fastingState));
+    } catch (error) {
+      console.warn('Não foi possível salvar o jejum:', error);
+    }
+  }
+
+  function renderFasting() {
+    const timerEl = $('fastingTimer');
+    if (!timerEl) return;
+    const active = fastingState.active;
+    const tag = $('fastingStatusTag');
+    const label = $('fastingTimerLabel');
+    const bar = $('fastingProgressBar');
+    const now = Date.now();
+
+    if (!active) {
+      timerEl.textContent = '00:00:00';
+      if (label) label.textContent = 'Escolha o protocolo e toque em Iniciar jejum.';
+      if (bar) bar.style.width = '0%';
+      if (tag) tag.textContent = 'SEM JEJUM';
+      if ($('fastingStartTime')) $('fastingStartTime').textContent = '—';
+      if ($('fastingEndTime')) $('fastingEndTime').textContent = '—';
+      if ($('fastingWindowEnd')) $('fastingWindowEnd').textContent = '—';
+      $('fastingStartBtn')?.classList.remove('hidden');
+      $('fastingEndBtn')?.classList.add('hidden');
+      $('fastingCalendarBtn')?.classList.add('hidden');
+    } else {
+      const plannedMs = active.protocolHours * 3600 * 1000;
+      const elapsed = now - active.startMs;
+      const remaining = plannedMs - elapsed;
+      const done = remaining <= 0;
+      timerEl.textContent = done ? '00:00:00' : fastingFormatDuration(remaining);
+      if (label) label.textContent = done
+        ? 'Jejum concluído — hora de comer 🍽️'
+        : 'faltam para poder comer';
+      if (bar) bar.style.width = `${Math.min(100, Math.max(0, (elapsed / plannedMs) * 100))}%`;
+      if (tag) tag.textContent = done ? 'CONCLUÍDO' : 'EM JEJUM';
+      if ($('fastingStartTime')) $('fastingStartTime').textContent = `${fastingFormatDate(active.startMs)} ${fastingFormatClock(active.startMs)}`;
+      if ($('fastingEndTime')) $('fastingEndTime').textContent = fastingFormatClock(active.startMs + plannedMs);
+      if ($('fastingWindowEnd')) $('fastingWindowEnd').textContent = fastingFormatClock(active.startMs + 24 * 3600 * 1000);
+      $('fastingStartBtn')?.classList.add('hidden');
+      const endBtn = $('fastingEndBtn');
+      if (endBtn) {
+        endBtn.classList.remove('hidden');
+        endBtn.textContent = done ? '■ Encerrar e registrar' : '■ Encerrar jejum';
+      }
+      $('fastingCalendarBtn')?.classList.remove('hidden');
+      if (done && fastingNotifiedFor !== active.startMs) {
+        fastingNotifiedFor = active.startMs;
+        showToast('Jejum concluído! Pode comer 🍽️', 'success');
+      }
+    }
+
+    const weekAgo = now - 7 * 24 * 3600 * 1000;
+    const weekHistory = fastingState.history.filter(entry => entry.endMs >= weekAgo);
+    const completedWeek = weekHistory.filter(entry => entry.completed).length;
+    const summary = $('fastingWeekSummary');
+    if (summary) {
+      summary.textContent = fastingState.history.length
+        ? `${completedWeek} de ${weekHistory.length} ${weekHistory.length === 1 ? 'jejum' : 'jejuns'} completos nos últimos 7 dias.`
+        : 'Nenhum jejum registrado ainda.';
+    }
+    const list = $('fastingHistoryList');
+    if (list) {
+      const recent = [...fastingState.history].reverse().slice(0, 7);
+      list.innerHTML = recent.length
+        ? recent.map(entry => `
+          <div class="fasting-history-row">
+            <div>${entry.completed ? '✅' : '⏱️'} ${escapeHTML(fastingFormatDate(entry.startMs))} — ${escapeHTML(String(entry.protocolHours))}h
+              <small>Começou ${escapeHTML(fastingFormatClock(entry.startMs))} · terminou ${escapeHTML(fastingFormatClock(entry.endMs))}</small>
+            </div>
+            <strong>${escapeHTML(String(entry.hours))}h</strong>
+          </div>`).join('')
+        : '<div class="nutrition-empty">Seus jejuns vão aparecer aqui.</div>';
+    }
+  }
+
+  function startFasting() {
+    if (!currentUser) return;
+    const protocolHours = Number($('fastingProtocol')?.value) || 16;
+    const inputValue = $('fastingStartInput')?.value;
+    const startMs = inputValue ? new Date(inputValue).getTime() : Date.now();
+    if (Number.isNaN(startMs)) {
+      showMessage('fastingMessage', 'Horário de início inválido.', 'error');
+      return;
+    }
+    if (startMs > Date.now()) {
+      showMessage('fastingMessage', 'O horário de início não pode ser no futuro.', 'error');
+      return;
+    }
+    fastingState.active = { startMs, protocolHours };
+    fastingState.protocolHours = protocolHours;
+    fastingNotifiedFor = 0;
+    saveFastingState();
+    renderFasting();
+    showMessage('fastingMessage', `Jejum ${protocolHours}:8 iniciado às ${fastingFormatClock(startMs)}. Pode comer a partir das ${fastingFormatClock(startMs + protocolHours * 3600 * 1000)}.`, 'success');
+    showToast(`Jejum iniciado — pode comer às ${fastingFormatClock(startMs + protocolHours * 3600 * 1000)}`, 'success');
+  }
+
+  function endFasting(source = 'manual') {
+    const active = fastingState.active;
+    if (!active) return false;
+    const endMs = Date.now();
+    const elapsedHours = (endMs - active.startMs) / 3600000;
+    const completed = elapsedHours >= active.protocolHours;
+    fastingState.history.push({
+      startMs: active.startMs,
+      endMs,
+      protocolHours: active.protocolHours,
+      hours: Math.round(elapsedHours * 10) / 10,
+      completed
+    });
+    fastingState.active = null;
+    fastingNotifiedFor = 0;
+    saveFastingState();
+    renderFasting();
+    if (source === 'manual') {
+      showMessage('fastingMessage', completed
+        ? `Jejum concluído e registrado: ${Math.round(elapsedHours * 10) / 10}h. 👏`
+        : `Jejum encerrado com ${Math.round(elapsedHours * 10) / 10}h de ${active.protocolHours}h (não completou).`, completed ? 'success' : 'info');
+    }
+    return true;
+  }
+
+  // Registrar comida durante o jejum quebra o jejum: pede confirmação
+  // e, se confirmar, encerra e registra antes de salvar a refeição.
+  async function maybeBreakFastGuard() {
+    const active = fastingState.active;
+    if (!active) return true;
+    const plannedMs = active.protocolHours * 3600 * 1000;
+    const elapsed = Date.now() - active.startMs;
+    if (elapsed >= plannedMs) {
+      endFasting('food');
+      return true;
+    }
+    const confirmed = await openConfirmModal({
+      title: 'Quebrar o jejum?',
+      text: `Você está em jejum até ${fastingFormatClock(active.startMs + plannedMs)} (faltam ${fastingFormatDuration(plannedMs - elapsed)}). Registrar essa refeição encerra o jejum agora.`
+    });
+    if (!confirmed) return false;
+    endFasting('food');
+    showToast('Jejum encerrado — refeição registrada.', 'info');
+    return true;
+  }
+
+  function downloadFastingReminder() {
+    const active = fastingState.active;
+    if (!active) return;
+    const endMs = active.startMs + active.protocolHours * 3600 * 1000;
+    const icsDate = (ms) => {
+      const d = new Date(ms);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
+    };
+    const ics = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//YA Treinos//Jejum//PT',
+      'BEGIN:VEVENT',
+      `UID:jejum-${active.startMs}@ya-treinos`,
+      `DTSTAMP:${icsDate(Date.now())}`,
+      `DTSTART:${icsDate(endMs)}`,
+      `DTEND:${icsDate(endMs + 30 * 60 * 1000)}`,
+      'SUMMARY:Fim do jejum — YA Treinos',
+      `DESCRIPTION:Jejum ${active.protocolHours}h concluído. Janela de alimentação aberta até ${fastingFormatClock(active.startMs + 24 * 3600 * 1000)}.`,
+      'BEGIN:VALARM', 'TRIGGER:-PT0M', 'ACTION:DISPLAY', 'DESCRIPTION:Fim do jejum', 'END:VALARM',
+      'END:VEVENT', 'END:VCALENDAR', ''
+    ].join('\r\n');
+    const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'fim-do-jejum.ics';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    showToast('Lembrete baixado — abra o arquivo para adicionar ao Calendário do iPhone.', 'success');
+  }
+
+  $('fastingStartBtn')?.addEventListener('click', async () => {
+    if (fastingState.active) {
+      const confirmed = await openConfirmModal({
+        title: 'Trocar jejum',
+        text: 'Já tem um jejum em andamento. Começar outro descarta o atual sem registrar?'
+      });
+      if (!confirmed) return;
+    }
+    startFasting();
+  });
+  $('fastingEndBtn')?.addEventListener('click', async () => {
+    const active = fastingState.active;
+    if (!active) return;
+    const elapsed = Date.now() - active.startMs;
+    if (elapsed < active.protocolHours * 3600 * 1000) {
+      const confirmed = await openConfirmModal({
+        title: 'Encerrar o jejum?',
+        text: `Ainda faltam ${fastingFormatDuration(active.protocolHours * 3600 * 1000 - elapsed)} para completar as ${active.protocolHours}h. Encerrar agora registra o jejum como não concluído.`
+      });
+      if (!confirmed) return;
+    }
+    endFasting();
+  });
+  $('fastingCalendarBtn')?.addEventListener('click', downloadFastingReminder);
+  $('fastingProtocol')?.addEventListener('change', () => {
+    fastingState.protocolHours = Number($('fastingProtocol').value) || 16;
+    saveFastingState();
+    renderFasting();
+  });
+  setInterval(renderFasting, 1000);
 
   $('nutritionProfileForm').addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -4443,6 +4815,7 @@
   $('foodEntryForm').addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!currentUser) return;
+    if (!editingFoodEntryId && !(await maybeBreakFastGuard())) return;
     const button = $('saveFoodEntryButton');
     button.disabled = true;
     showMessage('foodEntryMessage', editingFoodEntryId ? 'Atualizando alimento...' : 'Salvando alimento...');
@@ -4753,6 +5126,7 @@
       const selectedItems = pendingAIFoods.filter(f => f.selected !== false);
       if (!currentUser || !selectedItems.length) return;
       const button = $('confirmAIFoodButton');
+      if (!(await maybeBreakFastGuard())) return;
       button.disabled = true;
       button.textContent = 'Salvando no diário...';
       try {
