@@ -3279,7 +3279,13 @@
                 <option value="16" selected>16:8 (16h de jejum)</option>
                 <option value="18">18:6 (18h de jejum)</option>
                 <option value="20">20:4 (20h de jejum)</option>
+                <option value="custom">Personalizado (você escolhe as horas)</option>
               </select>
+            </div>
+            <div id="fastingCustomRow" class="hidden">
+              <label for="fastingCustomHours">Horas de jejum</label>
+              <input id="fastingCustomHours" type="number" min="1" max="23" step="0.5" value="16" inputmode="decimal">
+              <small class="section-desc">De 1h a 23h. A janela para comer é o resto das 24h.</small>
             </div>
             <div>
               <label for="fastingStartInput">Começou às</label>
@@ -4275,6 +4281,22 @@
     return `${h}:${m}:${s}`;
   }
 
+  // Quantas horas de jejum valem agora: protocolo pronto ou o valor
+  // digitado no Personalizado (1 a 23h, com meia hora de precisão).
+  function getFastingProtocolHours() {
+    if ($('fastingProtocol')?.value === 'custom') {
+      const custom = Number($('fastingCustomHours')?.value);
+      if (custom >= 1 && custom <= 23) return custom;
+      return 16;
+    }
+    return Number($('fastingProtocol')?.value) || 16;
+  }
+
+  function fastingProtocolLabel(hours) {
+    const eating = 24 - hours;
+    return `${hours}h de jejum / ${eating}h para comer`;
+  }
+
   function fastingFormatDate(ms) {
     return new Date(ms).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
   }
@@ -4295,7 +4317,17 @@
       console.warn('Não foi possível carregar o jejum salvo:', error);
     }
     const protocol = $('fastingProtocol');
-    if (protocol) protocol.value = String(fastingState.protocolHours);
+    if (protocol) {
+      const savedHours = fastingState.protocolHours;
+      if ([14, 16, 18, 20].includes(savedHours)) {
+        protocol.value = String(savedHours);
+      } else {
+        protocol.value = 'custom';
+        const customInput = $('fastingCustomHours');
+        if (customInput) customInput.value = String(savedHours);
+      }
+    }
+    $('fastingCustomRow')?.classList.toggle('hidden', protocol?.value !== 'custom');
     const startInput = $('fastingStartInput');
     if (startInput && !startInput.value) {
       const now = new Date();
@@ -4388,7 +4420,7 @@
 
   function startFasting() {
     if (!currentUser) return;
-    const protocolHours = Number($('fastingProtocol')?.value) || 16;
+    const protocolHours = getFastingProtocolHours();
     const inputValue = $('fastingStartInput')?.value;
     const startMs = inputValue ? new Date(inputValue).getTime() : Date.now();
     if (Number.isNaN(startMs)) {
@@ -4404,7 +4436,7 @@
     fastingNotifiedFor = 0;
     saveFastingState();
     renderFasting();
-    showMessage('fastingMessage', `Jejum ${protocolHours}:8 iniciado às ${fastingFormatClock(startMs)}. Pode comer a partir das ${fastingFormatClock(startMs + protocolHours * 3600 * 1000)}.`, 'success');
+    showMessage('fastingMessage', `Jejum de ${protocolHours}h iniciado às ${fastingFormatClock(startMs)}. Pode comer a partir das ${fastingFormatClock(startMs + protocolHours * 3600 * 1000)}.`, 'success');
     showToast(`Jejum iniciado — pode comer às ${fastingFormatClock(startMs + protocolHours * 3600 * 1000)}`, 'success');
   }
 
@@ -4511,7 +4543,19 @@
   });
   $('fastingCalendarBtn')?.addEventListener('click', downloadFastingReminder);
   $('fastingProtocol')?.addEventListener('change', () => {
-    fastingState.protocolHours = Number($('fastingProtocol').value) || 16;
+    fastingState.protocolHours = getFastingProtocolHours();
+    $('fastingCustomRow')?.classList.toggle('hidden', $('fastingProtocol').value !== 'custom');
+    if ($('fastingProtocol').value === 'custom') {
+      const customInput = $('fastingCustomHours');
+      if (customInput && !customInput.value) customInput.value = String(fastingState.protocolHours);
+    }
+    if (fastingState.active) fastingState.active.protocolHours = fastingState.protocolHours;
+    saveFastingState();
+    renderFasting();
+  });
+  $('fastingCustomHours')?.addEventListener('change', () => {
+    fastingState.protocolHours = getFastingProtocolHours();
+    if (fastingState.active) fastingState.active.protocolHours = fastingState.protocolHours;
     saveFastingState();
     renderFasting();
   });
