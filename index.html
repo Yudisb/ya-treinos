@@ -1444,6 +1444,31 @@
     }
     .history-row strong { display: block; font-size: 14px; }
     .history-row small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+    .history-row-wrap {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+    .history-row-wrap .history-row {
+      flex: 1;
+      width: auto;
+      min-width: 0;
+    }
+    .history-delete-btn {
+      flex-shrink: 0;
+      align-self: center;
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: #111312;
+      color: #fca5a5;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    .history-delete-btn:hover {
+      border-color: var(--danger);
+    }
     .history-duration {
       color: var(--green);
       font-size: 12px;
@@ -6277,26 +6302,8 @@
       });
 
       $('histDeleteSessionBtn')?.addEventListener('click', async () => {
-        const confirmed = await openConfirmModal({
-          title: 'Excluir treino do histórico',
-          text: 'Tem certeza que deseja apagar este treino concluído do histórico e do calendário?'
-        });
-        if (!confirmed) return;
-        try {
-          await client.from('workout_sets').delete().eq('session_id', session.id);
-          const { error } = await client
-            .from('workout_sessions')
-            .delete()
-            .eq('id', session.id)
-            .eq('user_id', currentUser.id);
-          if (error) throw error;
-          removeSessionStatsCache(session.id);
-          closeHistorySessionModal();
-          await loadRecentWorkoutSessions();
-          showToast('Treino removido do histórico.', 'success');
-        } catch (err) {
-          showToast('Erro ao excluir: ' + err.message, 'error');
-        }
+        const deleted = await deleteHistorySession(session.id);
+        if (deleted) closeHistorySessionModal();
       });
     }
 
@@ -6436,7 +6443,15 @@
     if (e.target === $('historyDetailModal')) closeHistorySessionModal();
   });
 
-  $('recentWorkoutHistory')?.addEventListener('click', (e) => {
+  $('recentWorkoutHistory')?.addEventListener('click', async (e) => {
+    const deleteBtn = e.target.closest('[data-delete-session-id]');
+    if (deleteBtn) {
+      e.stopPropagation();
+      const wrap = deleteBtn.closest('.history-row-wrap');
+      const sessionName = wrap?.querySelector('.history-row strong')?.textContent || 'este treino';
+      await deleteHistorySession(deleteBtn.dataset.deleteSessionId, sessionName);
+      return;
+    }
     const row = e.target.closest('[data-history-session-id]');
     if (!row) return;
     openHistorySessionModal(row.dataset.historySessionId, false);
@@ -6869,6 +6884,33 @@
     }
   });
 
+  // Excluir um treino concluído do histórico (lista e modal de edição
+  // usam a mesma função): confirma, apaga séries + sessão no Supabase,
+  // limpa o cache local de estatísticas e recarrega histórico/calendário.
+  async function deleteHistorySession(sessionId, sessionLabel = 'este treino') {
+    const confirmed = await openConfirmModal({
+      title: 'Excluir treino do histórico',
+      text: `Tem certeza que deseja apagar ${sessionLabel} do histórico e do calendário?`
+    });
+    if (!confirmed) return false;
+    try {
+      await client.from('workout_sets').delete().eq('session_id', sessionId);
+      const { error } = await client
+        .from('workout_sessions')
+        .delete()
+        .eq('id', sessionId)
+        .eq('user_id', currentUser.id);
+      if (error) throw error;
+      removeSessionStatsCache(sessionId);
+      await loadRecentWorkoutSessions();
+      showToast('Treino removido do histórico.', 'success');
+      return true;
+    } catch (err) {
+      showToast('Erro ao excluir: ' + err.message, 'error');
+      return false;
+    }
+  }
+
   function renderRecentWorkoutSessions() {
     const container = $('recentWorkoutHistory');
     const dateSubLabel = $('selectedCalendarDateLabel');
@@ -6920,10 +6962,13 @@
       const extraMeta = stats
         ? ` · 🔥 ~${numberBR(stats.calories)} kcal${stats.volumeKg > 0 ? ` · 🏋 ${numberBR(stats.volumeKg)} kg` : ''}`
         : '';
-      return `<button type="button" class="history-row" data-history-session-id="${escapeHTML(session.id)}">
-        <div><strong>${escapeHTML(day?.name || 'Treino concluído')}${effortBadge}</strong><small>${escapeHTML(plan?.name || 'Ficha')} · ${dateLabel} (${timeLabel})${extraMeta} · Ver / Editar ›</small></div>
-        <span class="history-duration">${durationLabel}</span>
-      </button>`;
+      return `<div class="history-row-wrap">
+        <button type="button" class="history-row" data-history-session-id="${escapeHTML(session.id)}">
+          <div><strong>${escapeHTML(day?.name || 'Treino concluído')}${effortBadge}</strong><small>${escapeHTML(plan?.name || 'Ficha')} · ${dateLabel} (${timeLabel})${extraMeta} · Ver / Editar ›</small></div>
+          <span class="history-duration">${durationLabel}</span>
+        </button>
+        <button type="button" class="history-delete-btn" data-delete-session-id="${escapeHTML(session.id)}" aria-label="Excluir treino de ${escapeHTML(day?.name || 'Treino concluído')}">🗑</button>
+      </div>`;
     }).join('');
   }
 
