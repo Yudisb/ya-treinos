@@ -2034,6 +2034,34 @@
     line-height: 1.45;
   }
 
+  /* ===== TREINO EM ANDAMENTO / CONTINUAR ===== */
+  .resume-workout-banner {
+    background: linear-gradient(135deg, rgba(46, 163, 107, 0.22), rgba(46, 163, 107, 0.08));
+    border: 1px solid rgba(125, 223, 158, 0.45);
+    border-radius: 18px;
+    padding: 14px;
+    margin-bottom: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .resume-workout-banner strong {
+    display: block;
+    font-size: 14px;
+    color: var(--text);
+  }
+  .resume-workout-banner span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .resume-workout-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .resume-workout-actions .btn {
+    flex: 1;
+  }
+
   /* ===== JEJUM INTERMITENTE ===== */
   .fasting-timer {
     text-align: center;
@@ -2734,6 +2762,7 @@
             ←
           </button>
           <span class="progress-pill" id="detailProgressPill">0/0 concluídos</span>
+          <span class="progress-pill" id="detailElapsedPill" role="timer" aria-live="off">⏱ 00:00</span>
           <button type="button" class="focus-finish-top-btn" id="finishWorkoutTopBtn">
             ✓ Encerrar Treino
           </button>
@@ -3907,7 +3936,19 @@
     });
 
     if (tabId === 'workoutsTab') {
-      closeWorkoutDetail();
+      if (activeDetailDayId) {
+        // Voltou para Treinos no meio de um treino: restaura a tela do
+        // treino em andamento em vez de fechar. Recarrega a ficha para
+        // um exercício adicionado na Biblioteca/Montar já aparecer.
+        $('workoutsListView').classList.add('hidden');
+        $('workoutDetailView').classList.remove('hidden');
+        loadWorkoutExercises().catch(error => {
+          console.warn('Não foi possível recarregar o treino:', error);
+        });
+      } else {
+        $('workoutDetailView').classList.add('hidden');
+        $('workoutsListView').classList.remove('hidden');
+      }
     }
   }
 
@@ -5791,8 +5832,55 @@
   let activeDetailDayId = null;
   let completedSet = new Set();
   const exerciseEffortMap = new Map();
-  let restInterval = null;
-  let restRemainingSeconds = 0;
+
+  let unfinishedWorkoutSession = null; // sessão sem finished_at (treino em andamento)
+
+  async function loadUnfinishedWorkoutSession() {
+    unfinishedWorkoutSession = null;
+    if (!currentUser) return;
+    try {
+      const { data, error } = await client
+        .from('workout_sessions')
+        .select('id, plan_id, day_id, started_at')
+        .eq('user_id', currentUser.id)
+        .is('finished_at', null)
+        .order('started_at', { ascending: false })
+        .limit(1);
+      if (error) throw error;
+      const session = data?.[0];
+      // Sessão de mais de 24h atrás é treino abandonado, não "em andamento".
+      if (session && Date.now() - new Date(session.started_at).getTime() < 24 * 3600 * 1000) {
+        unfinishedWorkoutSession = session;
+      }
+    } catch (error) {
+      console.warn('Não foi possível verificar treino em andamento:', error.message);
+    }
+  }
+
+  async function discardUnfinishedWorkoutSession() {
+    if (!unfinishedWorkoutSession) return;
+    const confirmed = await openConfirmModal({
+      title: 'Descartar treino em andamento?',
+      text: 'Isso apaga o treino não finalizado e as séries marcadas nele. O histórico de treinos concluídos não muda.'
+    });
+    if (!confirmed) return;
+    try {
+      await client.from('workout_sets').delete().eq('session_id', unfinishedWorkoutSession.id);
+      await client.from('workout_sessions').delete().eq('id', unfinishedWorkoutSession.id).eq('user_id', currentUser.id);
+      if (currentWorkoutSessionId === unfinishedWorkoutSession.id) {
+        currentWorkoutSessionId = null;
+        currentWorkoutSessionStartedAt = null;
+        currentWorkoutSessionDayId = null;
+        workoutLogsMap.clear();
+        completedSet.clear();
+      }
+      unfinishedWorkoutSession = null;
+      renderHeroWorkoutCards();
+      showToast('Treino em andamento descartado.', 'info');
+    } catch (error) {
+      showToast('Não foi possível descartar: ' + error.message, 'error');
+    }
+  }
 
   async function loadWorkoutData() {
     if (!currentUser) return;
@@ -5806,6 +5894,9 @@
       await loadDays();
       await loadWorkoutExercises();
       await loadRecentWorkoutSessions();
+      await loadUnfinishedWorkoutSession();
+      restoreRestTimer();
+      renderHeroWorkoutCards();
     } catch (error) {
       console.error('Erro ao carregar treinos:', error);
       const container = $('heroWorkoutCards');
@@ -7372,7 +7463,24 @@
       </option>
     `).join('');
 
+    const resumeDay = unfinishedWorkoutSession
+      ? workoutDays.find(d => d.id === unfinishedWorkoutSession.day_id)
+      : null;
+    const resumeBannerHTML = resumeDay ? `
+      <div class="resume-workout-banner" role="status">
+        <div>
+          <strong>⏱ Treino em andamento</strong>
+          <span>${escapeHTML(resumeDay.name)} · começou às ${escapeHTML(new Date(unfinishedWorkoutSession.started_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }))} · <span id="resumeElapsed">${escapeHTML(formatElapsedMs(Date.now() - new Date(unfinishedWorkoutSession.started_at).getTime()))}</span></span>
+        </div>
+        <div class="resume-workout-actions">
+          <button type="button" class="btn" id="resumeWorkoutBtn">▶ Continuar treino</button>
+          <button type="button" class="btn-secondary" id="discardWorkoutBtn">Descartar</button>
+        </div>
+      </div>
+    ` : '';
+
     container.innerHTML = `
+      ${resumeBannerHTML}
       <section class="phd-workout-selector-card" aria-label="Treino selecionado">
         <div class="phd-plan-label">
           <span>${escapeHTML(activePlan?.name || 'FICHA ATIVA')}</span>
@@ -7391,7 +7499,7 @@
 
         <div class="phd-start-actions">
           <button type="button" class="btn" id="phdStartWorkoutBtn">
-            ▶ Iniciar treino
+            ${resumeDay && resumeDay.id === day.id ? '▶ Continuar treino' : '▶ Iniciar treino'}
           </button>
           <button type="button" class="btn-secondary" id="phdLogPastWorkoutBtn" style="padding:11px 14px;font-size:13px">
             ✓ Já treinei · Registrar no histórico
@@ -7412,6 +7520,10 @@
     $('phdStartWorkoutBtn')?.addEventListener('click', () => {
       openWorkoutDetail(day.id);
     });
+    $('resumeWorkoutBtn')?.addEventListener('click', () => {
+      if (resumeDay) openWorkoutDetail(resumeDay.id);
+    });
+    $('discardWorkoutBtn')?.addEventListener('click', discardUnfinishedWorkoutSession);
     $('phdLogPastWorkoutBtn')?.addEventListener('click', () => {
       openManualWorkoutModal({
         planId: $('selectedPlan')?.value,
@@ -7467,6 +7579,12 @@
 
     try {
       await ensureWorkoutSession(dayId);
+      unfinishedWorkoutSession = currentWorkoutSessionId ? {
+        id: currentWorkoutSessionId,
+        plan_id: $('selectedPlan').value,
+        day_id: dayId,
+        started_at: currentWorkoutSessionStartedAt
+      } : null;
       const dayItems = currentWorkoutItems.filter(item => item.workout_day_id === dayId);
       await Promise.all([
         loadWorkoutLogs(dayItems.map(item => item.id)),
@@ -7490,7 +7608,9 @@
 
   function closeWorkoutDetail() {
     activeDetailDayId = null;
-    stopRestTimer();
+    // O descanso continua contando fora da tela do treino (o banner é
+    // global e o timer é por horário de término). Só "Encerrar treino"
+    // para o descanso, em finishWorkoutSession().
     $('finishWorkoutArea').innerHTML = '';
     $('workoutDetailView').classList.add('hidden');
     $('workoutsListView').classList.remove('hidden');
@@ -8543,6 +8663,7 @@
     currentWorkoutSessionId = null;
     currentWorkoutSessionStartedAt = null;
     currentWorkoutSessionDayId = null;
+    unfinishedWorkoutSession = null;
     workoutLogsMap.clear();
     completedSet.clear();
     stopRestTimer();
@@ -8672,46 +8793,87 @@
     } catch (_) {}
   }
 
-  function updateRestDisplay() {
-    const min = String(Math.floor(restRemainingSeconds / 60)).padStart(2, '0');
-    const sec = String(restRemainingSeconds % 60).padStart(2, '0');
+  // Cronômetros por horário de término, não por contagem de ticks:
+  // o iOS pausa setInterval com a tela bloqueada ou o app em segundo
+  // plano, então um contador que diminui 1s por tick atrasa e para.
+  // Guardando o horário de término, ao voltar o valor é recalculado
+  // do relógio e fica exato. O descanso sobrevive até a recarregar a
+  // página (fica salvo em localStorage por usuário).
+  function formatElapsedMs(ms) {
+    const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(totalSeconds / 3600);
+    const m = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
+    const s = String(totalSeconds % 60).padStart(2, '0');
+    return h > 0 ? `${h}:${m}:${s}` : `${m}:${s}`;
+  }
+
+  let restEndAtMs = 0;
+  let restTotalSeconds = 0;
+  let restLabel = 'DESCANSO EM ANDAMENTO';
+
+  function restStorageKey() {
+    return currentUser ? `ya_rest_timer_${currentUser.id}` : null;
+  }
+
+  function saveRestTimerState() {
+    const key = restStorageKey();
+    if (!key) return;
+    try {
+      if (restEndAtMs) localStorage.setItem(key, JSON.stringify({ endAt: restEndAtMs, total: restTotalSeconds, label: restLabel }));
+      else localStorage.removeItem(key);
+    } catch (_) {}
+  }
+
+  function restoreRestTimer() {
+    const key = restStorageKey();
+    if (!key) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) || 'null');
+      if (saved && saved.endAt > Date.now()) {
+        restEndAtMs = saved.endAt;
+        restTotalSeconds = saved.total || 0;
+        restLabel = saved.label || 'DESCANSO EM ANDAMENTO';
+        $('restTimerBanner').classList.remove('hidden');
+        updateRestTimer();
+      } else {
+        localStorage.removeItem(key);
+      }
+    } catch (_) {}
+  }
+
+  function updateRestTimer() {
+    if (!restEndAtMs) return;
+    const remaining = Math.ceil((restEndAtMs - Date.now()) / 1000);
+    if (remaining <= 0) {
+      restEndAtMs = 0;
+      saveRestTimerState();
+      playTimerBeep();
+      $('restExerciseLabel').textContent = 'DESCANSO CONCLUÍDO';
+      $('restTimerBanner').classList.remove('hidden');
+      $('restTimerDisplay').textContent = 'PRONTO!';
+      setTimeout(() => {
+        if (!restEndAtMs) $('restTimerBanner').classList.add('hidden');
+      }, 3000);
+      return;
+    }
+    const min = String(Math.floor(remaining / 60)).padStart(2, '0');
+    const sec = String(remaining % 60).padStart(2, '0');
     $('restTimerDisplay').textContent = `${min}:${sec}`;
+    $('restExerciseLabel').textContent = restLabel;
   }
 
   function startRestTimer(seconds, exerciseName = '') {
-    stopRestTimer();
-    restRemainingSeconds = seconds;
-
-    $('restExerciseLabel').textContent = exerciseName
-      ? `DESCANSO · ${exerciseName}`
-      : 'DESCANSO EM ANDAMENTO';
-
+    restEndAtMs = Date.now() + seconds * 1000;
+    restTotalSeconds = seconds;
+    restLabel = exerciseName ? `DESCANSO · ${exerciseName}` : 'DESCANSO EM ANDAMENTO';
+    saveRestTimerState();
     $('restTimerBanner').classList.remove('hidden');
-    updateRestDisplay();
-
-    restInterval = setInterval(() => {
-      restRemainingSeconds -= 1;
-      if (restRemainingSeconds <= 0) {
-        stopRestTimer();
-        playTimerBeep();
-        $('restExerciseLabel').textContent = 'DESCANSO CONCLUÍDO';
-        $('restTimerBanner').classList.remove('hidden');
-        $('restTimerDisplay').textContent = 'PRONTO!';
-        setTimeout(() => {
-          if (!restInterval) $('restTimerBanner').classList.add('hidden');
-        }, 3000);
-        return;
-      }
-      updateRestDisplay();
-    }, 1000);
+    updateRestTimer();
   }
 
   function stopRestTimer() {
-    if (restInterval) {
-      clearInterval(restInterval);
-      restInterval = null;
-    }
-    restRemainingSeconds = 0;
+    restEndAtMs = 0;
+    saveRestTimerState();
     $('restTimerBanner').classList.add('hidden');
   }
 
@@ -8720,20 +8882,40 @@
   }
 
   $('subRest15Btn').addEventListener('click', () => {
-    if (!restInterval) return;
-    restRemainingSeconds -= 15;
-    if (restRemainingSeconds <= 0) {
-      skipRestTimer();
-      return;
-    }
-    updateRestDisplay();
+    if (!restEndAtMs) return;
+    restEndAtMs -= 15000;
+    saveRestTimerState();
+    updateRestTimer();
   });
 
   $('addRest15Btn').addEventListener('click', () => {
-    if (restInterval) {
-      restRemainingSeconds += 15;
-      updateRestDisplay();
+    if (!restEndAtMs) return;
+    restEndAtMs += 15000;
+    saveRestTimerState();
+    updateRestTimer();
+  });
+
+  // Um único relógio para os dois cronômetros: tempo do treino (desde
+  // o início da sessão no Supabase) e descanso. Roda a cada 500ms e
+  // recalcula do relógio; ao voltar da tela bloqueada, o
+  // visibilitychange força a atualização na hora.
+  function tickWorkoutClocks() {
+    const elapsedEl = $('detailElapsedPill');
+    if (elapsedEl) {
+      elapsedEl.textContent = currentWorkoutSessionStartedAt
+        ? `⏱ ${formatElapsedMs(Date.now() - new Date(currentWorkoutSessionStartedAt).getTime())}`
+        : '⏱ 00:00';
     }
+    const resumeEl = $('resumeElapsed');
+    if (resumeEl && unfinishedWorkoutSession) {
+      resumeEl.textContent = formatElapsedMs(Date.now() - new Date(unfinishedWorkoutSession.started_at).getTime());
+    }
+    updateRestTimer();
+  }
+
+  setInterval(tickWorkoutClocks, 500);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) tickWorkoutClocks();
   });
 
   $('skipRestBtn').addEventListener('click', skipRestTimer);
