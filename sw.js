@@ -5,7 +5,7 @@
  * Ao publicar uma versão nova do index.html, mude CACHE_NAME para
  * forçar a limpeza do cache antigo e o aviso de atualização.
  */
-const CACHE_NAME = 'ya-treinos-v1';
+const CACHE_NAME = 'ya-treinos-v2';
 const PRECACHE_URLS = [
   '/ya-treinos/',
   '/ya-treinos/index.html',
