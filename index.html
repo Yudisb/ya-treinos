@@ -5,6 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>YA Treinos — Disciplina e evolução</title>
 
+  <!-- PWA: instalável na tela inicial, offline e aviso de atualização -->
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#111312">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="YA Treinos">
+  <link rel="apple-touch-icon" href="icon.svg">
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
@@ -1932,6 +1941,40 @@
     border-left-color: #a6f279;
   }
 
+  /* Banner de atualização do PWA: fixo no rodapé, acima da navegação. */
+  .pwa-update-banner {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(76px + env(safe-area-inset-bottom));
+    z-index: 9998;
+    width: min(92vw, 420px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: #171a1e;
+    color: #f3f5f7;
+    border: 1px solid rgba(166, 242, 121, 0.45);
+    border-left: 4px solid #a6f279;
+    border-radius: 14px;
+    padding: 12px 16px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+  }
+  .pwa-update-banner button {
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 999px;
+    background: #a6f279;
+    color: #111312;
+    font-weight: 800;
+    font-size: 0.85rem;
+    padding: 8px 16px;
+    cursor: pointer;
+  }
+
 
   /* ===== MAPA DO CORPO (BIBLIOTECA) ===== */
   .bodymap-wrap {
@@ -2696,6 +2739,10 @@
 </head>
 <body>
   <div id="globalToastContainer" class="global-toast-container" aria-live="polite"></div>
+  <div id="pwaUpdateBanner" class="pwa-update-banner hidden" role="status">
+    <span>✨ Nova versão disponível</span>
+    <button type="button" id="pwaUpdateBtn">Atualizar</button>
+  </div>
 
 <main>
 
@@ -4010,6 +4057,57 @@
       toast.classList.remove('show');
       setTimeout(() => toast.remove(), 250);
     }, duration);
+  }
+
+  // ===== PWA: service worker + aviso de atualização =====
+  // Sem o SW o app continua funcionando normal: falha silenciosa.
+  let pwaWaitingWorker = null;
+
+  function showPwaUpdateBanner() {
+    $('pwaUpdateBanner')?.classList.remove('hidden');
+  }
+
+  function trackPwaWaitingWorker(registration) {
+    if (!registration) return;
+    // Já existe um SW novo esperando (ex.: app reaberto após deploy).
+    if (registration.waiting) {
+      pwaWaitingWorker = registration.waiting;
+      showPwaUpdateBanner();
+      return;
+    }
+    registration.addEventListener('updatefound', () => {
+      const worker = registration.installing;
+      if (!worker) return;
+      worker.addEventListener('statechange', () => {
+        // SW novo instalado enquanto o app está aberto com o antigo.
+        if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+          pwaWaitingWorker = worker;
+          showPwaUpdateBanner();
+        }
+      });
+    });
+  }
+
+  $('pwaUpdateBtn')?.addEventListener('click', () => {
+    if (pwaWaitingWorker) {
+      pwaWaitingWorker.postMessage({ type: 'SKIP_WAITING' });
+    } else {
+      window.location.reload();
+    }
+  });
+
+  if ('serviceWorker' in navigator) {
+    let pwaReloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (pwaReloading) return;
+      pwaReloading = true;
+      window.location.reload();
+    });
+    const registerPwaServiceWorker = () => {
+      navigator.serviceWorker.register('sw.js').then(trackPwaWaitingWorker).catch(() => {});
+    };
+    if (document.readyState === 'complete') registerPwaServiceWorker();
+    else window.addEventListener('load', registerPwaServiceWorker);
   }
 
   function setAppTab(tabId) {
