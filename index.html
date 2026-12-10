@@ -7659,6 +7659,12 @@
     $('finishWorkoutArea').innerHTML = '';
     $('workoutDetailView').classList.add('hidden');
     $('workoutsListView').classList.remove('hidden');
+    // A tela inicial precisa saber que tem treino em andamento: sem
+    // redesenhar o card aqui, o banner "Continuar treino" não aparece
+    // ao voltar do treino (o card era o de antes de iniciar). Desenha
+    // na hora com o que já tem em memória e confirma no Supabase.
+    renderHeroWorkoutCards();
+    loadUnfinishedWorkoutSession().then(() => renderHeroWorkoutCards()).catch(() => {});
   }
 
   $('backToWorkoutsBtn').addEventListener('click', closeWorkoutDetail);
