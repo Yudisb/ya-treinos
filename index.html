@@ -2833,11 +2833,11 @@
           </div>
         </section>
 
-        <section class="panel" aria-labelledby="weeklyVolumeTitle" style="margin-top:12px">
-          <h2 class="section-title" id="weeklyVolumeTitle">Volume semanal</h2>
-          <p class="section-desc" style="margin:0 0 8px">Soma de carga × repetições das séries concluídas, por semana.</p>
-          <div id="weeklyVolumeChart">
-            <div class="workout-empty">Carregando volume semanal...</div>
+        <section class="panel" aria-labelledby="weeklyWorkoutsTitle" style="margin-top:12px">
+          <h2 class="section-title" id="weeklyWorkoutsTitle">Treinos por semana</h2>
+          <p class="section-desc" style="margin:0 0 8px">Quantos treinos você concluiu em cada semana, nas últimas 8 semanas.</p>
+          <div id="weeklyWorkoutsChart">
+            <div class="workout-empty">Carregando treinos por semana...</div>
           </div>
         </section>
 
@@ -6197,11 +6197,11 @@
       renderWeeklyCalendar();
       renderRecentWorkoutSessions();
       renderMotivationBanner();
-      renderWeeklyVolumeChart();
+      renderWeeklyWorkoutsChart();
     } catch (error) {
       recentWorkoutSessions = [];
       renderWeeklyCalendar();
-      renderWeeklyVolumeChart();
+      renderWeeklyWorkoutsChart();
       if (container) {
         container.innerHTML = '<div class="workout-empty">O histórico será habilitado após concluir seu primeiro treino.</div>';
       }
@@ -6291,7 +6291,7 @@
       <text class="chart-value" x="${cx.toFixed(1)}" y="${(H - padB - h - 5).toFixed(1)}" text-anchor="middle">${label}</text>
       <text x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle">${escapeHTML(b.label)}</text>`;
     }).join('');
-    return `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Volume semanal em quilogramas">${rects}</svg>`;
+    return `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Treinos concluídos por semana">${rects}</svg>`;
   }
 
   // (a) Evolução da carga máxima por sessão de um exercício.
@@ -6347,44 +6347,28 @@
     }
   }
 
-  // (b) Volume semanal (peso x reps das séries concluídas), últimas 8 semanas.
-  async function renderWeeklyVolumeChart() {
-    const box = $('weeklyVolumeChart');
+  // (b) Treinos por semana (quantidade de treinos concluídos), últimas 8 semanas.
+  function renderWeeklyWorkoutsChart() {
+    const box = $('weeklyWorkoutsChart');
     if (!box) return;
     const sessions = recentWorkoutSessions || [];
+    const weeks = [];
+    for (let w = 7; w >= 0; w--) {
+      const start = getStartOfWeekSunday(new Date(), -w);
+      weeks.push({ key: toLocalDateKey(start), label: `${String(start.getDate()).padStart(2, '0')}/${String(start.getMonth() + 1).padStart(2, '0')}`, value: 0 });
+    }
+    const weekByKey = new Map(weeks.map(wk => [wk.key, wk]));
+    sessions.forEach(session => {
+      const d = new Date(session.finished_at || session.started_at);
+      if (Number.isNaN(d.getTime())) return;
+      const wk = weekByKey.get(toLocalDateKey(getStartOfWeekSunday(d, 0)));
+      if (wk) wk.value += 1;
+    });
     if (!sessions.length) {
-      box.innerHTML = '<div class="workout-empty">Sem volume registrado nas últimas 8 semanas.</div>';
+      box.innerHTML = '<div class="workout-empty">Nenhum treino concluído nas últimas 8 semanas.</div>';
       return;
     }
-    try {
-      const sessionIds = sessions.map(s => s.id);
-      const { data: sets, error } = await client
-        .from('workout_sets')
-        .select('session_id, weight_kg, repetitions')
-        .in('session_id', sessionIds)
-        .not('completed_at', 'is', null);
-      if (error) throw error;
-      const volBySession = new Map();
-      (sets || []).forEach(row => {
-        const v = (Number(row.weight_kg) || 0) * (Number(row.repetitions) || 0);
-        volBySession.set(row.session_id, (volBySession.get(row.session_id) || 0) + v);
-      });
-      const weeks = [];
-      for (let w = 7; w >= 0; w--) {
-        const start = getStartOfWeekSunday(new Date(), -w);
-        weeks.push({ key: toLocalDateKey(start), label: `${String(start.getDate()).padStart(2, '0')}/${String(start.getMonth() + 1).padStart(2, '0')}`, value: 0 });
-      }
-      const weekByKey = new Map(weeks.map(wk => [wk.key, wk]));
-      sessions.forEach(session => {
-        const d = new Date(session.finished_at || session.started_at);
-        if (Number.isNaN(d.getTime())) return;
-        const wk = weekByKey.get(toLocalDateKey(getStartOfWeekSunday(d, 0)));
-        if (wk) wk.value += volBySession.get(session.id) || 0;
-      });
-      box.innerHTML = buildBarChartSVG(weeks);
-    } catch (err) {
-      box.innerHTML = '<div class="workout-empty">Não foi possível carregar o volume semanal.</div>';
-    }
+    box.innerHTML = buildBarChartSVG(weeks);
   }
 
   function renderWeeklyCalendar() {
