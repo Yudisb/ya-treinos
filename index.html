@@ -919,6 +919,43 @@
       font-weight: 800;
       box-shadow: 0 0 12px rgba(166, 242, 121, 0.18);
     }
+    .progression-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      border: 1px solid rgba(125, 180, 255, 0.35);
+      background: rgba(125, 180, 255, 0.1);
+      color: #a8c8ff;
+      border-radius: 8px;
+      padding: 3px 8px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .progression-chip:hover {
+      border-color: #7db4ff;
+      background: rgba(125, 180, 255, 0.18);
+    }
+    .progression-chip.applied {
+      border-color: var(--green);
+      background: rgba(166, 242, 121, 0.18);
+      color: var(--green);
+      cursor: default;
+    }
+    .chart-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .chart-svg text {
+      font-size: 10px;
+      fill: var(--muted);
+      font-weight: 600;
+    }
+    .chart-svg .chart-value {
+      fill: var(--text);
+      font-weight: 800;
+    }
 
     .pr-drawer-bar {
       display: flex;
@@ -2086,6 +2123,25 @@
   .resume-workout-actions .btn {
     flex: 1;
   }
+    .suggestion-card {
+      background: linear-gradient(135deg, rgba(125, 180, 255, 0.16), rgba(125, 180, 255, 0.05));
+      border: 1px solid rgba(125, 180, 255, 0.4);
+      border-radius: 18px;
+      padding: 14px;
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .suggestion-card strong {
+      display: block;
+      font-size: 14px;
+      color: var(--text);
+    }
+    .suggestion-card span {
+      font-size: 12px;
+      color: var(--muted);
+    }
 
   /* ===== JEJUM INTERMITENTE ===== */
   .fasting-timer {
@@ -2774,6 +2830,14 @@
           </div>
           <div id="recentWorkoutHistory" class="workout-list" aria-live="polite">
             <div class="workout-empty">Seu histórico aparecerá aqui depois do primeiro treino concluído.</div>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="weeklyVolumeTitle" style="margin-top:12px">
+          <h2 class="section-title" id="weeklyVolumeTitle">Volume semanal</h2>
+          <p class="section-desc" style="margin:0 0 8px">Soma de carga × repetições das séries concluídas, por semana.</p>
+          <div id="weeklyVolumeChart">
+            <div class="workout-empty">Carregando volume semanal...</div>
           </div>
         </section>
 
@@ -5791,6 +5855,166 @@
     };
   }
 
+  // ==========================================
+  // PROGRESSÃO AUTOMÁTICA DE CARGA
+  // ==========================================
+  // Última sessão concluída do exercício: se todas as séries
+  // registradas atingiram as reps planejadas, sugere última carga
+  // máxima + 2,5 kg; senão, sugere repetir a última carga máxima.
+  let progressionSuggestionMap = new Map(); // exercise_id -> sugestão
+
+  function parsePlannedRepsMin(targetRepsStr) {
+    const nums = String(targetRepsStr || '').match(/\d+/g);
+    return nums?.length ? Math.min(...nums.map(Number)) : 10;
+  }
+
+  function computeProgressionSuggestion(lastSets, plannedRepsMin) {
+    const doneSets = (lastSets || []).filter(s =>
+      (Number(s.weight_kg) || 0) > 0 && s.repetitions !== null && s.repetitions !== undefined
+    );
+    if (!doneSets.length) {
+      return { hasHistory: false, lastMaxKg: 0, completedAll: false, suggestedKg: 0, setsCount: 0 };
+    }
+    const lastMaxKg = Math.max(...doneSets.map(s => Number(s.weight_kg) || 0));
+    const completedAll = doneSets.every(s => Number(s.repetitions) >= plannedRepsMin);
+    return {
+      hasHistory: true,
+      lastMaxKg,
+      completedAll,
+      suggestedKg: Number((completedAll ? lastMaxKg + 2.5 : lastMaxKg).toFixed(1)),
+      setsCount: doneSets.length
+    };
+  }
+
+  // Uma consulta por exercício: os sets concluídos mais recentes dele,
+  // só entre sessões já concluídas (recentWorkoutSessions, máx. 60).
+  // A sessão do primeiro registro é a última sessão com esse exercício.
+  async function fetchLastFinishedSetsForExercise(exerciseId) {
+    const sessionIds = (recentWorkoutSessions || []).map(s => s.id);
+    if (!exerciseId || !sessionIds.length || !currentUser) return null;
+    const { data, error } = await client
+      .from('workout_sets')
+      .select('session_id, set_number, weight_kg, repetitions, completed_at')
+      .in('session_id', sessionIds)
+      .eq('exercise_id', exerciseId)
+      .not('completed_at', 'is', null)
+      .order('completed_at', { ascending: false })
+      .limit(30);
+    if (error) throw error;
+    if (!data?.length) return null;
+    const sessionId = data[0].session_id;
+    return {
+      sessionId,
+      sets: data.filter(row => row.session_id === sessionId)
+    };
+  }
+
+  async function loadProgressionSuggestions(dayItems) {
+    progressionSuggestionMap = new Map();
+    if (!dayItems?.length) return;
+    const byExercise = new Map();
+    dayItems.forEach(item => {
+      if (!byExercise.has(item.exercise_id)) byExercise.set(item.exercise_id, item);
+    });
+    await Promise.all([...byExercise.entries()].map(async ([exerciseId, item]) => {
+      try {
+        const last = await fetchLastFinishedSetsForExercise(exerciseId);
+        if (!last) return;
+        const plannedRepsMin = parsePlannedRepsMin(item.target_reps);
+        progressionSuggestionMap.set(
+          exerciseId,
+          computeProgressionSuggestion(last.sets, plannedRepsMin)
+        );
+      } catch (err) {
+        console.warn('Não foi possível calcular a progressão:', err.message);
+      }
+    }));
+  }
+
+  function renderProgressionChipHTML(exerciseId) {
+    const sug = progressionSuggestionMap.get(exerciseId);
+    if (!sug?.hasHistory) return '';
+    const reason = sug.completedAll
+      ? `Último: ${numberBR(sug.lastMaxKg, 1)} kg · completou todas as séries → +2,5 kg`
+      : `Último: ${numberBR(sug.lastMaxKg, 1)} kg · não completou tudo → repetir a carga`;
+    return `<button type="button" class="progression-chip" data-apply-progression="${escapeHTML(exerciseId)}" title="${escapeHTML(reason)} · Toque para preencher as cargas vazias">💪 Sugerido: ${numberBR(sug.suggestedKg, 1)} kg</button>`;
+  }
+
+  // Preenche (e salva) os campos de carga vazios do exercício em foco.
+  async function applyProgressionSuggestion(exerciseId, workoutExerciseId) {
+    const sug = progressionSuggestionMap.get(exerciseId);
+    if (!sug?.hasHistory || !workoutExerciseId) return;
+    const item = currentWorkoutItems.find(entry => entry.id === workoutExerciseId);
+    if (!item) return;
+    const totalSets = Math.max(1, Number(item.sets) || 3);
+    let filled = 0;
+    for (let s = 1; s <= totalSets; s++) {
+      const log = workoutLogsMap.get(`${workoutExerciseId}:${s}`);
+      if ((Number(log?.weight_kg) || 0) > 0) continue;
+      updateLocalSetLog(workoutExerciseId, s, { weight_kg: sug.suggestedKg });
+      const input = document.querySelector(`[data-log-field="weight"][data-we-id="${workoutExerciseId}"][data-set-num="${s}"]`);
+      if (input) input.value = String(sug.suggestedKg);
+      filled++;
+      saveSetLog(workoutExerciseId, s, { weight_kg: sug.suggestedKg }).catch(() => {});
+    }
+    refreshExerciseRecordUI(exerciseId);
+    const chip = document.querySelector(`[data-apply-progression="${exerciseId}"]`);
+    if (chip) {
+      chip.classList.add('applied');
+      chip.textContent = `✓ Aplicado: ${numberBR(sug.suggestedKg, 1)} kg`;
+    }
+    showToast(
+      filled > 0
+        ? `Carga sugerida ${numberBR(sug.suggestedKg, 1)} kg aplicada em ${filled} ${filled === 1 ? 'série vazia' : 'séries vazias'}.`
+        : 'As cargas já estavam preenchidas.',
+      'success'
+    );
+  }
+
+  // Sugestão no detalhe do exercício na Biblioteca. As reps planejadas
+  // vêm do item da ficha ativa, se o exercício estiver nela; senão, da
+  // ficha do dia da última sessão; senão, usa 10 reps como referência.
+  async function renderLibraryProgressionSuggestion(exerciseId) {
+    const box = $('exerciseDetailProgression');
+    if (!box) return;
+    try {
+      const last = await fetchLastFinishedSetsForExercise(exerciseId);
+      if (!last) {
+        box.innerHTML = '<small style="color:var(--muted)">Sem histórico ainda — treine este exercício para receber uma sugestão de carga.</small>';
+        return;
+      }
+      let plannedRepsMin = null;
+      const planItem = currentWorkoutItems.find(i => i.exercise_id === exerciseId);
+      if (planItem) {
+        plannedRepsMin = parsePlannedRepsMin(planItem.target_reps);
+      } else {
+        const session = (recentWorkoutSessions || []).find(s => s.id === last.sessionId);
+        if (session?.day_id) {
+          const { data } = await client
+            .from('workout_exercises')
+            .select('target_reps')
+            .eq('workout_day_id', session.day_id)
+            .eq('exercise_id', exerciseId)
+            .limit(1)
+            .maybeSingle();
+          if (data?.target_reps) plannedRepsMin = parsePlannedRepsMin(data.target_reps);
+        }
+      }
+      if (plannedRepsMin === null) plannedRepsMin = 10;
+      const sug = computeProgressionSuggestion(last.sets, plannedRepsMin);
+      if (!sug.hasHistory) {
+        box.innerHTML = '<small style="color:var(--muted)">Sem histórico ainda — treine este exercício para receber uma sugestão de carga.</small>';
+        return;
+      }
+      const reason = sug.completedAll
+        ? `último treino: ${numberBR(sug.lastMaxKg, 1)} kg, todas as séries completas → +2,5 kg`
+        : `último treino: ${numberBR(sug.lastMaxKg, 1)} kg, nem todas as séries completas → repetir a carga`;
+      box.innerHTML = `<strong style="font-size:13px">💪 Próxima carga sugerida: ${numberBR(sug.suggestedKg, 1)} kg</strong><br><small style="color:var(--muted)">${escapeHTML(reason)}</small>`;
+    } catch (err) {
+      box.innerHTML = '<small style="color:var(--muted)">Não foi possível calcular a sugestão agora.</small>';
+    }
+  }
+
   function renderRecordPillHTML(rec) {
     if (!rec.hasRecord) {
       return `<span class="pr-pill empty">🏆 Recorde: —</span>`;
@@ -5973,9 +6197,11 @@
       renderWeeklyCalendar();
       renderRecentWorkoutSessions();
       renderMotivationBanner();
+      renderWeeklyVolumeChart();
     } catch (error) {
       recentWorkoutSessions = [];
       renderWeeklyCalendar();
+      renderWeeklyVolumeChart();
       if (container) {
         container.innerHTML = '<div class="workout-empty">O histórico será habilitado após concluir seu primeiro treino.</div>';
       }
@@ -6012,6 +6238,152 @@
       banner.classList.remove('hidden');
     } else {
       banner.classList.add('hidden');
+    }
+  }
+
+  // ==========================================
+  // GRÁFICOS DE EVOLUÇÃO (SVG inline, sem bibliotecas)
+  // ==========================================
+  function buildLineChartSVG(points) {
+    const W = 320, H = 150, padL = 36, padR = 10, padT = 16, padB = 22;
+    const values = points.map(p => p.value);
+    let min = Math.min(...values);
+    let max = Math.max(...values);
+    if (max === min) { max += 1; min = Math.max(0, min - 1); }
+    const span = max - min || 1;
+    const x = i => padL + (i * (W - padL - padR)) / Math.max(1, points.length - 1);
+    const y = v => padT + (1 - (v - min) / span) * (H - padT - padB);
+    const line = points.map((p, i) => `${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
+    const dots = points.map((p, i) =>
+      `<circle cx="${x(i).toFixed(1)}" cy="${y(p.value).toFixed(1)}" r="3.5" fill="var(--green)" />`
+    ).join('');
+    const mid = (min + max) / 2;
+    const last = points[points.length - 1];
+    const xLabels = points.map((p, i) => {
+      if (i !== 0 && i !== points.length - 1 && i !== Math.floor((points.length - 1) / 2)) return '';
+      return `<text x="${x(i).toFixed(1)}" y="${H - 6}" text-anchor="middle">${escapeHTML(p.label)}</text>`;
+    }).join('');
+    return `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolução da carga máxima por sessão">
+      <line x1="${padL}" y1="${y(max).toFixed(1)}" x2="${W - padR}" y2="${y(max).toFixed(1)}" stroke="var(--line)" stroke-width="1" />
+      <line x1="${padL}" y1="${y(mid).toFixed(1)}" x2="${W - padR}" y2="${y(mid).toFixed(1)}" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 3" />
+      <line x1="${padL}" y1="${y(min).toFixed(1)}" x2="${W - padR}" y2="${y(min).toFixed(1)}" stroke="var(--line)" stroke-width="1" />
+      <text x="${padL - 4}" y="${(y(max) + 3).toFixed(1)}" text-anchor="end">${numberBR(max, 1)}</text>
+      <text x="${padL - 4}" y="${(y(min) + 3).toFixed(1)}" text-anchor="end">${numberBR(min, 1)}</text>
+      <polyline points="${line}" fill="none" stroke="var(--green)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+      ${dots}
+      <text class="chart-value" x="${x(points.length - 1).toFixed(1)}" y="${(y(last.value) - 8).toFixed(1)}" text-anchor="end">${numberBR(last.value, 1)} kg</text>
+      ${xLabels}
+    </svg>`;
+  }
+
+  function buildBarChartSVG(bars) {
+    const W = 320, H = 150, padL = 8, padR = 8, padT = 20, padB = 22;
+    const max = Math.max(1, ...bars.map(b => b.value));
+    const slot = (W - padL - padR) / bars.length;
+    const barW = Math.min(28, slot * 0.6);
+    const rects = bars.map((b, i) => {
+      const h = (b.value / max) * (H - padT - padB);
+      const cx = padL + slot * i + slot / 2;
+      const label = b.value >= 1000
+        ? `${numberBR(b.value / 1000, 1)}k`
+        : numberBR(b.value, 0);
+      return `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(H - padB - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, h).toFixed(1)}" rx="4" fill="${b.value > 0 ? 'var(--green)' : 'var(--line)'}" />
+      <text class="chart-value" x="${cx.toFixed(1)}" y="${(H - padB - h - 5).toFixed(1)}" text-anchor="middle">${label}</text>
+      <text x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle">${escapeHTML(b.label)}</text>`;
+    }).join('');
+    return `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Volume semanal em quilogramas">${rects}</svg>`;
+  }
+
+  // (a) Evolução da carga máxima por sessão de um exercício.
+  async function renderExerciseEvolutionChart(exerciseId) {
+    const box = $('exerciseDetailChart');
+    if (!box) return;
+    try {
+      const { data: sets, error } = await client
+        .from('workout_sets')
+        .select('session_id, weight_kg, completed_at')
+        .eq('exercise_id', exerciseId)
+        .not('completed_at', 'is', null)
+        .gt('weight_kg', 0)
+        .order('completed_at', { ascending: true })
+        .limit(500);
+      if (error) throw error;
+      const bySession = new Map();
+      (sets || []).forEach(row => {
+        const cur = bySession.get(row.session_id);
+        const w = Number(row.weight_kg) || 0;
+        if (!cur || w > cur.maxKg) {
+          bySession.set(row.session_id, { maxKg: w, at: row.completed_at });
+        }
+      });
+      const sessionIds = [...bySession.keys()];
+      if (sessionIds.length < 2) {
+        box.innerHTML = '<small style="color:var(--muted)">Treine mais vezes para ver sua evolução aqui.</small>';
+        return;
+      }
+      const { data: sessions } = await client
+        .from('workout_sessions')
+        .select('id, finished_at, started_at')
+        .in('id', sessionIds);
+      const dateById = new Map((sessions || []).map(s => [s.id, new Date(s.finished_at || s.started_at)]));
+      const points = sessionIds
+        .map(id => {
+          const d = dateById.get(id) || new Date(bySession.get(id).at);
+          return {
+            date: d,
+            label: `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`,
+            value: bySession.get(id).maxKg
+          };
+        })
+        .sort((a, b) => a.date - b.date)
+        .slice(-12);
+      if (points.length < 2) {
+        box.innerHTML = '<small style="color:var(--muted)">Treine mais vezes para ver sua evolução aqui.</small>';
+        return;
+      }
+      box.innerHTML = buildLineChartSVG(points);
+    } catch (err) {
+      box.innerHTML = '<small style="color:var(--muted)">Não foi possível carregar a evolução agora.</small>';
+    }
+  }
+
+  // (b) Volume semanal (peso x reps das séries concluídas), últimas 8 semanas.
+  async function renderWeeklyVolumeChart() {
+    const box = $('weeklyVolumeChart');
+    if (!box) return;
+    const sessions = recentWorkoutSessions || [];
+    if (!sessions.length) {
+      box.innerHTML = '<div class="workout-empty">Sem volume registrado nas últimas 8 semanas.</div>';
+      return;
+    }
+    try {
+      const sessionIds = sessions.map(s => s.id);
+      const { data: sets, error } = await client
+        .from('workout_sets')
+        .select('session_id, weight_kg, repetitions')
+        .in('session_id', sessionIds)
+        .not('completed_at', 'is', null);
+      if (error) throw error;
+      const volBySession = new Map();
+      (sets || []).forEach(row => {
+        const v = (Number(row.weight_kg) || 0) * (Number(row.repetitions) || 0);
+        volBySession.set(row.session_id, (volBySession.get(row.session_id) || 0) + v);
+      });
+      const weeks = [];
+      for (let w = 7; w >= 0; w--) {
+        const start = getStartOfWeekSunday(new Date(), -w);
+        weeks.push({ key: toLocalDateKey(start), label: `${String(start.getDate()).padStart(2, '0')}/${String(start.getMonth() + 1).padStart(2, '0')}`, value: 0 });
+      }
+      const weekByKey = new Map(weeks.map(wk => [wk.key, wk]));
+      sessions.forEach(session => {
+        const d = new Date(session.finished_at || session.started_at);
+        if (Number.isNaN(d.getTime())) return;
+        const wk = weekByKey.get(toLocalDateKey(getStartOfWeekSunday(d, 0)));
+        if (wk) wk.value += volBySession.get(session.id) || 0;
+      });
+      box.innerHTML = buildBarChartSVG(weeks);
+    } catch (err) {
+      box.innerHTML = '<div class="workout-empty">Não foi possível carregar o volume semanal.</div>';
     }
   }
 
@@ -7470,6 +7842,128 @@
     }
   }
 
+  // ==========================================
+  // SUGESTÃO DO TREINO DO DIA + RECUPERAÇÃO MUSCULAR
+  // ==========================================
+  // Músculos de um dia (chaves do mapa de calor: antigos "Costas" e
+  // "Bíceps" são divididos pelo nome do exercício, igual ao filtro).
+  function getDayMuscleKeys(dayId) {
+    const keys = new Set();
+    currentWorkoutItems
+      .filter(i => i.workout_day_id === dayId)
+      .forEach(i => {
+        const ex = exerciseMap.get(i.exercise_id)
+          || (exerciseLibrary || []).find(e => e.id === i.exercise_id);
+        if (!ex) return;
+        const key = bodymapHeatKeyForExercise(ex);
+        if (key) keys.add(key);
+      });
+    return [...keys];
+  }
+
+  // Última data em que cada músculo foi treinado (sessões concluídas).
+  function getMuscleLastTrainedMap() {
+    const lastByMuscle = new Map();
+    (recentWorkoutSessions || []).forEach(session => {
+      const at = new Date(session.finished_at || session.started_at);
+      if (Number.isNaN(at.getTime())) return;
+      getDayMuscleKeys(session.day_id).forEach(key => {
+        const prev = lastByMuscle.get(key);
+        if (!prev || at > prev) lastByMuscle.set(key, at);
+      });
+    });
+    return lastByMuscle;
+  }
+
+  function muscleRecoveryStatus(muscleKey, lastByMuscle, now = new Date()) {
+    const last = lastByMuscle.get(muscleKey);
+    if (!last) return { status: 'ready', hours: Infinity, label: '✅ recuperado' };
+    const hours = (now - last) / (1000 * 60 * 60);
+    if (hours < 48) return { status: 'tired', hours, label: '🔴 cansado' };
+    if (hours < 72) return { status: 'recovering', hours, label: '🟡 em recuperação' };
+    return { status: 'ready', hours, label: '✅ recuperado' };
+  }
+
+  function formatDaysSince(dateOrNull) {
+    if (!dateOrNull) return 'nunca treinado';
+    const days = Math.floor((Date.now() - dateOrNull.getTime()) / (1000 * 60 * 60 * 24));
+    if (days <= 0) return 'hoje';
+    if (days === 1) return 'há 1 dia';
+    return `há ${days} dias`;
+  }
+
+  // Escolhe o dia sugerido. Retorna null se não houver dias na ficha.
+  function computeSuggestedWorkoutDay() {
+    if (!workoutDays.length) return null;
+    const now = new Date();
+    const lastByMuscle = getMuscleLastTrainedMap();
+    const lastSessionByDay = new Map();
+    (recentWorkoutSessions || []).forEach(session => {
+      if (!session.day_id) return;
+      const at = new Date(session.finished_at || session.started_at);
+      if (Number.isNaN(at.getTime())) return;
+      const prev = lastSessionByDay.get(session.day_id);
+      if (!prev || at > prev) lastSessionByDay.set(session.day_id, at);
+    });
+
+    const scored = workoutDays.map(day => {
+      const muscles = getDayMuscleKeys(day.id);
+      const statuses = muscles.map(key => ({
+        key,
+        ...muscleRecoveryStatus(key, lastByMuscle, now)
+      }));
+      const tiredCount = statuses.filter(s => s.status === 'tired').length;
+      const recoveringCount = statuses.filter(s => s.status === 'recovering').length;
+      const lastTrained = lastSessionByDay.get(day.id) || null;
+      const daysSince = lastTrained
+        ? (now - lastTrained) / (1000 * 60 * 60 * 24)
+        : Infinity;
+      // Menor cansaço: menos horas desde o treino do músculo mais
+      // cansado (quanto maior, menos cansado).
+      const minHours = statuses.length
+        ? Math.min(...statuses.map(s => s.hours))
+        : Infinity;
+      return { day, muscles, statuses, tiredCount, recoveringCount, lastTrained, daysSince, minHours };
+    });
+
+    const recovered = scored.filter(s => s.tiredCount === 0);
+    let best;
+    let fallback = false;
+    if (recovered.length) {
+      // Todos recuperados: o que está há mais tempo sem treinar.
+      best = recovered.sort((a, b) => b.daysSince - a.daysSince)[0];
+    } else {
+      // Todos com músculo cansado: o de menor cansaço.
+      fallback = true;
+      best = [...scored].sort((a, b) =>
+        (a.tiredCount - b.tiredCount)
+        || (b.minHours - a.minHours)
+        || (b.daysSince - a.daysSince)
+      )[0];
+    }
+
+    let reason;
+    if (!best.lastTrained) {
+      reason = 'Você ainda não treinou esse dia — comece por aqui';
+    } else if (fallback) {
+      const tired = best.statuses.filter(s => s.status === 'tired');
+      const names = tired.map(s => s.key).join(', ');
+      const worst = tired.sort((a, b) => a.hours - b.hours)[0];
+      reason = `${names} ainda em recuperação (treinado ${formatDaysSince(new Date(Date.now() - worst.hours * 60 * 60 * 1000))}) · menor cansaço da ficha`;
+    } else {
+      const readyNames = best.statuses.filter(s => s.status === 'ready').map(s => s.key);
+      const recoveringNames = best.statuses.filter(s => s.status === 'recovering').map(s => s.key);
+      const musclePart = readyNames.length
+        ? `${readyNames.join(', ')} recuperado${readyNames.length === 1 ? '' : 's'}`
+        : 'Músculos recuperados';
+      const extra = recoveringNames.length
+        ? ` · ${recoveringNames.join(', ')} em recuperação`
+        : '';
+      reason = `${musclePart} · último treino ${formatDaysSince(best.lastTrained)}${extra}`;
+    }
+    return { day: best.day, reason, fallback };
+  }
+
   function renderHeroWorkoutCards() {
     renderDashboardSummary();
     const container = $('heroWorkoutCards');
@@ -7524,8 +8018,22 @@
       </div>
     ` : '';
 
+    const suggestion = resumeDay ? null : computeSuggestedWorkoutDay();
+    const suggestionHTML = suggestion ? `
+      <div class="suggestion-card" role="status">
+        <div>
+          <strong>💡 Treino sugerido hoje: ${escapeHTML(suggestion.day.name)}</strong>
+          <span>${escapeHTML(suggestion.reason)}</span>
+        </div>
+        <div class="resume-workout-actions">
+          <button type="button" class="btn" id="suggestedWorkoutBtn">▶ Iniciar treino sugerido</button>
+        </div>
+      </div>
+    ` : '';
+
     container.innerHTML = `
       ${resumeBannerHTML}
+      ${suggestionHTML}
       <section class="phd-workout-selector-card" aria-label="Treino selecionado">
         <div class="phd-plan-label">
           <span>${escapeHTML(activePlan?.name || 'FICHA ATIVA')}</span>
@@ -7567,6 +8075,9 @@
     });
     $('resumeWorkoutBtn')?.addEventListener('click', () => {
       if (resumeDay) openWorkoutDetail(resumeDay.id);
+    });
+    $('suggestedWorkoutBtn')?.addEventListener('click', () => {
+      if (suggestion) openWorkoutDetail(suggestion.day.id);
     });
     $('discardWorkoutBtn')?.addEventListener('click', discardUnfinishedWorkoutSession);
     $('phdLogPastWorkoutBtn')?.addEventListener('click', () => {
@@ -7634,7 +8145,8 @@
       await Promise.all([
         loadWorkoutLogs(dayItems.map(item => item.id)),
         loadHistoricalExerciseRecords(dayItems.map(item => item.exercise_id)),
-        loadLastSessionSetsForDay(dayId)
+        loadLastSessionSetsForDay(dayId),
+        loadProgressionSuggestions(dayItems)
       ]);
       dayItems.forEach(item => {
         const totalSets = Math.max(1, Number(item.sets) || 3);
@@ -7981,6 +8493,7 @@
 
         <div class="focus-pr-center">
           ${renderRecordPillHTML(rec).replace('<span class="pr-pill', `<span data-pr-pill="${item.exercise_id}" class="pr-pill`)}
+          ${renderProgressionChipHTML(item.exercise_id)}
           ${exerciseEffortMap.has(item.id) ? (() => {
             const ef = EFFORT_CONFIG[exerciseEffortMap.get(item.id)] || EFFORT_CONFIG.moderado;
             return `<button type="button" class="pr-pill" id="changeExerciseEffortBtn" style="cursor:pointer;border:1px solid rgba(57,255,20,0.35);background:rgba(57,255,20,0.08)">${ef.emoji} ${escapeHTML(ef.label)} · Alterar</button>`;
@@ -8788,6 +9301,17 @@
         restBtn.dataset.exName || 'Exercício'
       );
       return;
+    }
+  });
+
+  $('detailExercisesList').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-apply-progression]');
+    if (!chip || chip.classList.contains('applied')) return;
+    const exerciseId = chip.dataset.applyProgression;
+    const dayItems = currentWorkoutItems.filter(i => i.workout_day_id === activeDetailDayId);
+    const item = dayItems[activeFocusExerciseIndex];
+    if (item && item.exercise_id === exerciseId) {
+      applyProgressionSuggestion(exerciseId, item.id);
     }
   });
 
@@ -9844,12 +10368,17 @@
         ? `<ol style="margin:0 0 12px;padding-left:20px;font-size:13px;line-height:1.6;color:#d7e5da">${steps.map(s => `<li>${escapeHTML(s)}</li>`).join('')}</ol>`
         : `<p style="font-size:13px;line-height:1.6;color:#d7e5da;margin:0 0 12px">Sem observações cadastradas para este exercício. Use a dica abaixo e edite o exercício para registrar o passo a passo.</p>`}
       <div class="bite-ai-bubble">💡 <strong>Dica:</strong> ${escapeHTML(tip)}</div>
+      <div id="exerciseDetailProgression" style="margin:12px 0 4px"><small style="color:var(--muted)">Calculando sugestão de carga...</small></div>
+      <h4 class="section-title" style="font-size:14px;margin:14px 0 8px">Evolução da carga</h4>
+      <div id="exerciseDetailChart"><small style="color:var(--muted)">Carregando evolução...</small></div>
       ${ex.user_id === currentUser?.id ? '' : '<small style="color:var(--muted)">Biblioteca pública</small>'}
     `;
     $('exerciseDetailActions').innerHTML = `
       <button type="button" class="btn-secondary" id="exerciseDetailAddBtn" style="flex:1">+ Adicionar ao treino</button>
       <button type="button" class="btn" id="exerciseDetailOkBtn" style="flex:1">Fechar</button>
     `;
+    renderLibraryProgressionSuggestion(ex.id);
+    renderExerciseEvolutionChart(ex.id);
     $('exerciseDetailAddBtn')?.addEventListener('click', () => {
       const select = $('selectedExercise');
       if (select) select.value = ex.id;
